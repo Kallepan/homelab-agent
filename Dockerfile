@@ -4,8 +4,6 @@ FROM ubuntu:24.04
 
 ARG TARGETARCH
 ARG TTYD_VERSION=1.7.7
-ARG AGENT_UID=1001
-ARG AGENT_GID=1001
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -42,20 +40,16 @@ RUN set -eux; \
         -o /usr/local/bin/ttyd; \
     chmod +x /usr/local/bin/ttyd
 
-# Copy docker CLI binary only (daemon access goes through read-only docker-socket-proxy)
+# Copy docker CLI binary and plugins (includes docker compose)
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 
-# Create non-root agent user (UID/GID 1001 avoids colliding with Ubuntu 24.04's built-in ubuntu:1000)
-RUN groupadd --gid "${AGENT_GID}" agent \
-    && useradd --uid "${AGENT_UID}" --gid "${AGENT_GID}" --create-home --home-dir /home/agent --shell /bin/bash agent \
-    && mkdir -p /workspace /home/agent/.gemini/antigravity-cli \
-    && chown -R agent:agent /workspace /home/agent
+# Container runs as UID 0, which maps to the unprivileged host user on rootless Docker
+RUN mkdir -p /workspace /root/.gemini/antigravity-cli
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY start-agent.sh /usr/local/bin/start-agent.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/start-agent.sh
-
-USER agent
 
 # Configure persistent tmux experience for the web terminal
 RUN printf '%s\n' \
@@ -63,15 +57,15 @@ RUN printf '%s\n' \
     'set -g default-terminal "tmux-256color"' \
     'set -g history-limit 50000' \
     'set -g status-right "homelab-agent | %H:%M"' \
-    > /home/agent/.tmux.conf
+    > /root/.tmux.conf
 
-# Install Antigravity CLI as the non-root agent user
+# Install Antigravity CLI
 RUN curl -fsSL https://antigravity.google/cli/install.sh | bash
 
-ENV PATH="/home/agent/.local/bin:${PATH}"
+ENV PATH="/root/.local/bin:${PATH}"
 ENV TERM="xterm-256color"
 
-RUN agy --version
+RUN agy --version && docker --version && docker compose version
 
 WORKDIR /workspace
 

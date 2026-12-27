@@ -5,65 +5,31 @@ services:
     container_name: homelab-agent
     restart: unless-stopped
     init: true
-    depends_on:
-      - docker-proxy
     environment:
-      DOCKER_HOST: tcp://docker-proxy:2375
       TTYD_CREDENTIAL: ${TTYD_CREDENTIAL:-}
       AGY_FLAGS: ${AGY_FLAGS:---mode auto}
       TZ: ${TZ:-UTC}
     volumes:
       # Persists Google AI Pro login, settings.json, and conversation history
-      - agy_data:/home/agent/.gemini
+      - agy_data:/root/.gemini
       # Scoped homelab configs / GitOps workspace
       - ${HOMELAB_CONFIGS_PATH:-./workspace}:/workspace
+      # Host Docker socket (for rootless Docker, set DOCKER_SOCK_PATH=/run/user/<uid>/docker.sock)
+      - ${DOCKER_SOCK_PATH:-/var/run/docker.sock}:/var/run/docker.sock
       # Optional: mount dedicated least-privilege SSH keys read-only
-      # - ./ssh:/home/agent/.ssh:ro
+      # - ./ssh:/root/.ssh:ro
     networks:
       - proxy
-      - agent-internal
     labels:
       - "traefik.enable=true"
-      # Explicitly select the external proxy network since this container joins two networks
-      - "traefik.docker.network=proxy"
       - "traefik.http.routers.agy.rule=Host(`agy.infra.home.arpa`)"
       - "traefik.http.routers.agy.entrypoints=websecure"
       - "traefik.http.routers.agy.tls=true"
       - "traefik.http.services.agy.loadbalancer.server.port=7681"
 
-  docker-proxy:
-    image: tecnativa/docker-socket-proxy:latest
-    container_name: homelab-agent-docker-proxy
-    restart: unless-stopped
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    environment:
-      # Read-only monitoring & troubleshooting endpoints
-      # Note: CONTAINERS=1 permits GET /containers/{id}/json (docker inspect),
-      # which exposes sibling containers' plain-text environment variables.
-      CONTAINERS: 1
-      SERVICES: 1
-      IMAGES: 1
-      NETWORKS: 1
-      INFO: 1
-      VERSION: 1
-      PING: 1
-      EVENTS: 1
-      # Block all mutating and high-risk endpoints
-      POST: 0
-      EXEC: 0
-      BUILD: 0
-      SWARM: 0
-      VOLUMES: 0
-      ALLOW_RESTARTS: 0
-    networks:
-      - agent-internal
-
 networks:
   proxy:
     external: true
-  agent-internal:
-    internal: true
 
 volumes:
   agy_data:

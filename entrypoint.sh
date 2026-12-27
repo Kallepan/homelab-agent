@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CONFIG_DIR="/home/agent/.gemini/antigravity-cli"
+CONFIG_DIR="${HOME}/.gemini/antigravity-cli"
 SETTINGS_FILE="${CONFIG_DIR}/settings.json"
 
 mkdir -p "${CONFIG_DIR}"
