@@ -9,15 +9,24 @@ services:
       TTYD_CREDENTIAL: ${TTYD_CREDENTIAL:-}
       AGY_FLAGS: ${AGY_FLAGS:---mode auto}
       TZ: ${TZ:-UTC}
+      GIT_USER_NAME: ${GIT_USER_NAME:-}
+      GIT_USER_EMAIL: ${GIT_USER_EMAIL:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GITLAB_HOST: ${GITLAB_HOST:-gitlab.com}
     volumes:
-      # Persists Google AI Pro login, settings.json, and conversation history
+      # Persists Google AI Pro login, settings.json, conversations, and interactively added MCPs
       - agy_data:/root/.gemini
+      # Persists installed mise binaries across container rebuilds
+      - mise_data:/root/.local/share/mise
+      # Persists CLI logins (gh/glab), mise global overrides, and SSH known_hosts
+      - agent_config:/root/.config
       # Scoped homelab configs / GitOps workspace
       - ${HOMELAB_CONFIGS_PATH:-./workspace}:/workspace
+      # Dedicated agent SSH folder (copied into /root/.ssh with strict permissions; do not mount host ~/.ssh)
+      - ${AGENT_SSH_PATH:-./ssh}:/config/ssh:ro
       # Host Docker socket (for rootless Docker, set DOCKER_SOCK_PATH=/run/user/<uid>/docker.sock)
       - ${DOCKER_SOCK_PATH:-/var/run/docker.sock}:/var/run/docker.sock
-      # Optional: mount dedicated least-privilege SSH keys read-only
-      # - ./ssh:/root/.ssh:ro
     networks:
       - proxy
     labels:
@@ -33,3 +42,5 @@ networks:
 
 volumes:
   agy_data:
+  mise_data:
+  agent_config:

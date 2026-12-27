@@ -3,6 +3,13 @@ set -u
 
 cd /workspace || exit 1
 
+# Sync mise tools visibly inside tmux so ttyd stays immediately reachable on first boot
+echo "Syncing mise tools..."
+if ! mise install --yes; then
+    echo "WARNING: One or more mise tools failed to install. Continuing startup..." >&2
+fi
+mise reshim || true
+
 # First-run authentication check for Google AI Pro
 while ! agy login --status >/dev/null 2>&1; do
     echo "============================================================"
