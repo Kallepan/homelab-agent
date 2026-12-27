@@ -1,0 +1,9 @@
+.git
+.github
+.gitignore
+.env
+.env.*
+docker-compose.yml
+README.md
+ssh
+workspace
