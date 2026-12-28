@@ -65,7 +65,7 @@ trap 'agy server stop 2>/dev/null || true; exit 0' TERM INT
 
 while true; do
     if agy login --status >/dev/null 2>&1; then
-        if ! agy server status >/dev/null 2>&1; then
+        if ! agy server status 2>/dev/null | grep -q '^Status: running$'; then
             agy server start || true
         fi
     fi

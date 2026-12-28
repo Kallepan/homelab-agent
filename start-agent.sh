@@ -30,9 +30,9 @@ while ! agy login --status >/dev/null 2>&1; do
 done
 
 # Ensure the persistent background agy server is running
-if ! agy server status >/dev/null 2>&1; then
+if ! agy server status 2>/dev/null | grep -q '^Status: running$'; then
     echo "Starting agy server..."
-    agy server start || true
+    agy server start
 fi
 
 # Safely parse AGY_FLAGS into an array (defaults to --mode auto)
