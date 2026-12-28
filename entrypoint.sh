@@ -53,12 +53,21 @@ if [[ -n "${GIT_USER_EMAIL:-}" ]]; then
     git config --global user.email "${GIT_USER_EMAIL}"
 fi
 
-# Keep container alive and ensure the detached tmux session stays running
-trap 'tmux kill-server 2>/dev/null || true; exit 0' TERM INT
+# Sync mise tools on container startup (unset GITLAB_TOKEN so public gitlab.com glab releases do not 401)
+echo "Syncing mise tools..."
+if ! env -u GITLAB_TOKEN -u MISE_GITLAB_TOKEN mise install --yes; then
+    echo "WARNING: One or more mise tools failed to install. Continuing startup..." >&2
+fi
+mise reshim || true
+
+# Keep container alive and ensure agy server stays running once authenticated
+trap 'agy server stop 2>/dev/null || true; exit 0' TERM INT
 
 while true; do
-    if ! tmux has-session -t agy 2>/dev/null; then
-        tmux new-session -d -s agy -c /workspace /usr/local/bin/start-agent.sh
+    if agy login --status >/dev/null 2>&1; then
+        if ! agy server status >/dev/null 2>&1; then
+            agy server start || true
+        fi
     fi
     sleep 5 &
     wait $!

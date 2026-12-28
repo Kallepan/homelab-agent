@@ -24,7 +24,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-venv \
     ripgrep \
     tar \
-    tmux \
     unzip \
     vim \
     && rm -rf /var/lib/apt/lists/*
@@ -45,18 +44,8 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY start-agent.sh /usr/local/bin/start-agent.sh
 RUN chmod +x /usr/local/bin/git-credential-env /usr/local/bin/entrypoint.sh /usr/local/bin/start-agent.sh
 
-# Configure persistent tmux and bash environment
-RUN printf '%s\n' \
-    'set -g mouse on' \
-    'set -g default-terminal "tmux-256color"' \
-    'set -g history-limit 50000' \
-    'set -g status-right "homelab-agent | %H:%M"' \
-    'set -s set-clipboard on' \
-    'set -g allow-passthrough on' \
-    'set -as terminal-features ",*:clipboard"' \
-    'bind m set -g mouse \; display-message "mouse #{?mouse,ON,OFF}"' \
-    > /root/.tmux.conf \
-    && printf '\n%s\n' 'eval "$(mise activate bash)"' >> /root/.bashrc
+# Configure bash environment to activate mise
+RUN printf '\n%s\n' 'eval "$(mise activate bash)"' >> /root/.bashrc
 
 # Install Antigravity CLI
 RUN curl -fsSL https://antigravity.google/cli/install.sh | bash

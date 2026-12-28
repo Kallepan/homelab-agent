@@ -1,13 +1,13 @@
 # Homelab Agent (`agy`) Container
 
-Runs Google Antigravity CLI (`agy`) persistently inside a headless Docker container (zero exposed ports), with direct access to your host's Docker socket (suited for rootless / non-root Docker hosts), `mise`-managed DevOps binaries, dedicated SSH keys, Git tokens, and a mounted workspace for managing homelab configs. Connect from desktop or mobile (Termux) over SSH into the persistent `tmux` session, or use `/remote-control`.
+Runs Google Antigravity CLI (`agy server`) persistently inside a headless Docker container (zero exposed ports), with direct access to your host's Docker socket (suited for rootless / non-root Docker hosts), `mise`-managed DevOps binaries, dedicated SSH keys, Git tokens, and a mounted workspace for managing homelab configs. Connect directly from desktop or mobile (Termux) over SSH using `agy --server`, or use `/remote-control`.
 
 ## Architecture
 
-- **Headless `tmux` + `agy`**: The container entrypoint keeps a detached `tmux` session named `agy` running `/usr/local/bin/start-agent.sh` in `/workspace`. No web server or open ports are exposed.
+- **Headless `agy server`**: The container entrypoint keeps `agy`'s built-in persistent background server running once authenticated. Clients attach directly with `agy --server`—no nested terminal multiplexer, so native scrolling, text selection, and copy/paste work cleanly on Termux and desktop.
 - **Direct Docker socket (`DOCKER_SOCK_PATH`)**: Includes both `docker` and `docker compose` CLIs connected directly to your host Docker socket so `agy` can inspect, troubleshoot, and manage stacks.
 - **Rootless Docker UID mapping**: The container runs as UID `0` (`root`), which maps directly to your unprivileged host user on rootless Docker—avoiding `permission denied` errors on `0600` rootless sockets and host-owned `/workspace` mounts.
-- **Tools via `mise`**: A baseline [mise.toml](mise.toml) is baked in at `/etc/mise/config.toml` and synced into the persistent `mise_data` volume on startup inside `tmux`.
+- **Tools via `mise`**: A baseline [mise.toml](mise.toml) is baked in at `/etc/mise/config.toml` and synced into the persistent `mise_data` volume on container startup.
 
 ## Quickstart
 
@@ -22,16 +22,17 @@ Runs Google Antigravity CLI (`agy`) persistently inside a headless Docker contai
    docker compose up -d --build
    ```
 
-3. Attach to the persistent `agy` session over SSH (see [Connecting (Desktop SSH & Termux)](#connecting-desktop-ssh--termux) below).
+3. Attach to `agy server` over SSH (see [Connecting (Desktop SSH & Termux)](#connecting-desktop-ssh--termux) below).
 
 ## First-Time Google AI Pro Login
 
-On first startup, the container syncs `mise` tools and checks if `agy` is authenticated. If not, it launches the headless login flow automatically inside the `agy` `tmux` session:
+On first startup, the container syncs `mise` tools and waits for authentication. When you attach for the first time, `start-agent.sh` launches the headless login flow automatically:
 
-1. Attach to the session via SSH / Termux.
+1. Attach via SSH / Termux.
 2. Copy the sign-in URL printed in the terminal.
 3. Open it in your browser and sign in with your **Google AI Pro** account.
 4. Copy the authorization code and paste it back into the terminal.
+5. `start-agent.sh` then starts `agy server` and attaches directly to it.
 
 Credentials, `settings.json`, conversation history, and interactively added MCP servers are persisted in the `agy_data` Docker volume (`/root/.gemini`).
 
@@ -39,7 +40,7 @@ Credentials, `settings.json`, conversation history, and interactively added MCP 
 
 ## Connecting (Desktop SSH & Termux)
 
-Connect over SSH and attach directly to the persistent `agy` `tmux` session:
+Connect over SSH and attach directly to `agy server`:
 
 1. **On Termux, install OpenSSH and set up key-based login** (skip `pkg install` on desktop):
    ```bash
@@ -48,16 +49,16 @@ Connect over SSH and attach directly to the persistent `agy` `tmux` session:
    ssh-copy-id ubuntu@<docker-host>
    ```
 
-2. **Attach to the running `agy` session** (SSH as `ubuntu`, targeting rootless Docker under `service`):
+2. **Attach directly to `agy server`** (SSH as `ubuntu`, targeting rootless Docker under `service`):
    ```bash
-   ssh -t ubuntu@<docker-host> 'sudo -Hu service bash -lc "export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; exec docker exec -it homelab-agent tmux new-session -A -s agy -c /workspace /usr/local/bin/start-agent.sh"'
+   ssh -t ubuntu@<docker-host> 'sudo -Hu service bash -lc "export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; exec docker exec -it homelab-agent /usr/local/bin/start-agent.sh"'
    ```
    > **Note**: `ubuntu` needs `sudo` access to run commands as `service` (you will be prompted for your `sudo` password unless configured with `NOPASSWD`).
 
 3. **Add a shortcut function** in `~/.bashrc` (Termux or desktop):
    ```bash
    agy() {
-     ssh -t ubuntu@<docker-host> 'sudo -Hu service bash -lc "export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; exec docker exec -it homelab-agent tmux new-session -A -s agy -c /workspace /usr/local/bin/start-agent.sh"'
+     ssh -t ubuntu@<docker-host> 'sudo -Hu service bash -lc "export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; exec docker exec -it homelab-agent /usr/local/bin/start-agent.sh"'
    }
    ```
    Then run `source ~/.bashrc` and reconnect anytime with just `agy`.
@@ -65,8 +66,8 @@ Connect over SSH and attach directly to the persistent `agy` `tmux` session:
 4. **Quick Termux tips**:
    - Use the extra-keys row above the keyboard for `CTRL`, `ESC`, and `TAB`.
    - Pinch to zoom to adjust font size comfortably.
-   - **Copying text**: OSC 52 clipboard sync is enabled (copying in `tmux` or `agy` copies directly to your clipboard over SSH). For native Android long-press selection handles in Termux, press `Ctrl+b m` to toggle `tmux` mouse mode OFF (press `Ctrl+b m` again to turn scrolling back ON).
-   - Detach safely without stopping the agent using `Ctrl+b d` (or simply close Termux).
+   - Because there is no nested multiplexer, Termux's native text selection and copy/paste work directly with `agy`.
+   - Run `/detach` to disconnect cleanly while active turns, subagents, and `/schedule` tasks keep running on `agy server` (closing SSH/Termux also leaves the server running).
    - Connect over your LAN or VPN (WireGuard/Tailscale) when away from home.
 
 ## Configuration
@@ -91,17 +92,16 @@ The baseline [mise.toml](mise.toml) installs:
 
 - Installed binaries persist in `mise_data` (`/root/.local/share/mise`), so subsequent boots and rebuilds are fast.
 - Add or pin extra tools anytime with `mise use -g <tool>` (persisted in `agent_config` at `/root/.config/mise/config.toml`).
-- Because `/root/.local/share/mise/shims` is on `PATH`, all tools are immediately available to both `tmux` and `agy`.
+- Because `/root/.local/share/mise/shims` is on `PATH`, all tools are immediately available inside `agy` and container shells.
 
 ## Useful Commands & Shortcuts
 
 - **Docker management**: Both `docker` (e.g., `docker ps`, `docker logs <container>`) and `docker compose` are available directly against the mounted socket.
-- **Detached shell / extra panes (`tmux`)**:
-  - `Ctrl+b c` — open a new shell window inside the container
-  - `Ctrl+b n` / `Ctrl+b p` — switch between windows
-  - `Ctrl+b [` — scrollback mode (`q` to exit); mouse scrolling is also enabled
-  - `Ctrl+b m` — toggle mouse mode OFF/ON (handy for native text selection; hold `Shift`/`Option` on desktop)
-  - `Ctrl+b d` — detach without stopping `agy`
+- **Session management with `agy server`**:
+  - `/detach` — disconnect without stopping ongoing tasks, subagents, or `/schedule` runs
+  - `/resume` — switch to or resume a previous conversation (or add `-c` to `AGY_FLAGS` in `.env` to auto-resume on attach)
+  - `agy server status` / `agy server restart` — inspect or restart the background server
+- **Container shell**: `docker exec -it homelab-agent bash`
 - **Scheduled autonomous checks**: Use `/schedule` inside `agy` to run recurring monitoring or config-audit tasks.
 - **Optional web/mobile Remote Control**: Run `/remote-control` inside `agy` if you also want to steer the session from Antigravity Mobile or `antigravity.google.com`.
 
