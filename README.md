@@ -1,14 +1,13 @@
 # Homelab Agent (`agy`) Container
 
-Runs Google Antigravity CLI (`agy`) persistently inside a single Docker container behind Traefik at `https://agy.infra.home.arpa`, with direct access to your host's Docker socket (suited for rootless / non-root Docker hosts), `mise`-managed DevOps binaries, dedicated SSH keys, Git tokens, and a mounted workspace for managing homelab configs.
+Runs Google Antigravity CLI (`agy`) persistently inside a headless Docker container (zero exposed ports), with direct access to your host's Docker socket (suited for rootless / non-root Docker hosts), `mise`-managed DevOps binaries, dedicated SSH keys, Git tokens, and a mounted workspace for managing homelab configs. Connect from desktop or mobile (Termux) over SSH into the persistent `tmux` session, or use `/remote-control`.
 
 ## Architecture
 
-- **`ttyd` + `tmux` + `agy` (port `7681`)**: Served over HTTPS/WebSockets via Traefik.
-  - Wrapping `agy` in a detached `tmux` session keeps the agent alive 24/7 even when you close the browser tab.
+- **Headless `tmux` + `agy`**: The container entrypoint keeps a detached `tmux` session named `agy` running `/usr/local/bin/start-agent.sh` in `/workspace`. No web server or open ports are exposed.
 - **Direct Docker socket (`DOCKER_SOCK_PATH`)**: Includes both `docker` and `docker compose` CLIs connected directly to your host Docker socket so `agy` can inspect, troubleshoot, and manage stacks.
 - **Rootless Docker UID mapping**: The container runs as UID `0` (`root`), which maps directly to your unprivileged host user on rootless Docker—avoiding `permission denied` errors on `0600` rootless sockets and host-owned `/workspace` mounts.
-- **Tools via `mise`**: A baseline [mise.toml](mise.toml) is baked in at `/etc/mise/config.toml` and synced into the persistent `mise_data` volume on startup (inside `tmux`, so the web UI stays immediately reachable).
+- **Tools via `mise`**: A baseline [mise.toml](mise.toml) is baked in at `/etc/mise/config.toml` and synced into the persistent `mise_data` volume on startup inside `tmux`.
 
 ## Quickstart
 
@@ -16,26 +15,58 @@ Runs Google Antigravity CLI (`agy`) persistently inside a single Docker containe
    ```bash
    cp .env.example .env
    ```
-   Set a strong `TTYD_CREDENTIAL` (`username:password`), verify `DOCKER_SOCK_PATH` matches your host socket (`/run/user/<uid>/docker.sock` for rootless Docker, or `/var/run/docker.sock` for standard Docker), and set `HOMELAB_CONFIGS_PATH` and `AGENT_SSH_PATH` (dedicated directory—do **not** point at your host `~/.ssh`).
+   Verify `DOCKER_SOCK_PATH` matches your host socket (`/run/user/<uid>/docker.sock` for rootless Docker, or `/var/run/docker.sock` for standard Docker), and set `HOMELAB_CONFIGS_PATH` and `AGENT_SSH_PATH` (dedicated directory—do **not** point at your host `~/.ssh`).
 
-2. Verify your external `proxy` Docker network exists (created by your Traefik stack), then build and start:
+2. Build and start the container:
    ```bash
    docker compose up -d --build
    ```
 
-3. Open `https://agy.infra.home.arpa` in your browser and sign in with your `TTYD_CREDENTIAL` (if configured).
+3. Attach to the persistent `agy` session over SSH (see [Connecting (Desktop SSH & Termux)](#connecting-desktop-ssh--termux) below).
 
 ## First-Time Google AI Pro Login
 
-On first startup, the container syncs `mise` tools and then checks if `agy` is authenticated. If not, it launches the headless login flow automatically:
+On first startup, the container syncs `mise` tools and checks if `agy` is authenticated. If not, it launches the headless login flow automatically inside the `agy` `tmux` session:
 
-1. Copy the sign-in URL printed in the web terminal.
-2. Open it in your browser and sign in with your **Google AI Pro** account.
-3. Copy the authorization code and paste it back into the web terminal.
+1. Attach to the session via SSH / Termux.
+2. Copy the sign-in URL printed in the terminal.
+3. Open it in your browser and sign in with your **Google AI Pro** account.
+4. Copy the authorization code and paste it back into the terminal.
 
 Credentials, `settings.json`, conversation history, and interactively added MCP servers are persisted in the `agy_data` Docker volume (`/root/.gemini`).
 
 > **Default settings**: On first boot, `entrypoint.sh` creates `/root/.gemini/antigravity-cli/settings.json` with `{"agentMode": "auto"}` if it does not already exist. Existing files are never overwritten.
+
+## Connecting (Desktop SSH & Termux)
+
+Connect over SSH and attach directly to the persistent `agy` `tmux` session:
+
+1. **On Termux, install OpenSSH and set up key-based login** (skip `pkg install` on desktop):
+   ```bash
+   pkg update && pkg install openssh
+   ssh-keygen -t ed25519
+   ssh-copy-id ubuntu@<docker-host>
+   ```
+
+2. **Attach to the running `agy` session** (SSH as `ubuntu`, targeting rootless Docker under `service`):
+   ```bash
+   ssh -t ubuntu@<docker-host> 'sudo -Hu service bash -lc "export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; exec docker exec -it homelab-agent tmux new-session -A -s agy -c /workspace /usr/local/bin/start-agent.sh"'
+   ```
+   > **Note**: `ubuntu` needs `sudo` access to run commands as `service` (you will be prompted for your `sudo` password unless configured with `NOPASSWD`).
+
+3. **Add a shortcut function** in `~/.bashrc` (Termux or desktop):
+   ```bash
+   agy() {
+     ssh -t ubuntu@<docker-host> 'sudo -Hu service bash -lc "export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; exec docker exec -it homelab-agent tmux new-session -A -s agy -c /workspace /usr/local/bin/start-agent.sh"'
+   }
+   ```
+   Then run `source ~/.bashrc` and reconnect anytime with just `agy`.
+
+4. **Quick Termux tips**:
+   - Use the extra-keys row above the keyboard for `CTRL`, `ESC`, and `TAB`.
+   - Pinch to zoom to adjust font size comfortably.
+   - Detach safely without stopping the agent using `Ctrl+b d` (or simply close Termux).
+   - Connect over your LAN or VPN (WireGuard/Tailscale) when away from home.
 
 ## Configuration
 
@@ -68,6 +99,7 @@ The baseline [mise.toml](mise.toml) installs:
   - `Ctrl+b c` — open a new shell window inside the container
   - `Ctrl+b n` / `Ctrl+b p` — switch between windows
   - `Ctrl+b [` — scrollback mode (`q` to exit); mouse scrolling is also enabled
+  - `Ctrl+b d` — detach without stopping `agy`
 - **Scheduled autonomous checks**: Use `/schedule` inside `agy` to run recurring monitoring or config-audit tasks.
 - **Optional web/mobile Remote Control**: Run `/remote-control` inside `agy` if you also want to steer the session from Antigravity Mobile or `antigravity.google.com`.
 
@@ -93,6 +125,6 @@ The workflow at [docker-build.yml](.github/workflows/docker-build.yml) validates
 
 ## Security Notes
 
-- **Protect the web terminal**: Always set `TTYD_CREDENTIAL` in `.env` **or** attach a Traefik authentication middleware (e.g., BasicAuth, Authelia, Authentik) to the `agy` router. If `TTYD_CREDENTIAL` is empty, the entrypoint prints a warning to stderr.
-- **Socket blast radius**: Direct Docker socket access grants full control over everything managed by that Docker daemon (including restarting/removing containers, reading sibling containers' env vars, and exec'ing into them). On rootless Docker, this is bounded to the unprivileged host user rather than host `root`, which significantly reduces host-escape risk—still keep `agy.infra.home.arpa` LAN/VPN-only and protected by auth.
+- **Zero exposed ports**: The container does not expose any HTTP or SSH ports. Access goes exclusively through your host's SSH server (over LAN or VPN such as WireGuard/Tailscale) or optional Antigravity Remote Control.
+- **Socket blast radius**: Direct Docker socket access grants full control over everything managed by that Docker daemon (including restarting/removing containers, reading sibling containers' env vars, and exec'ing into them). On rootless Docker, this is bounded to the unprivileged host user rather than host `root`, which significantly reduces host-escape risk.
 - **Dedicated SSH keys**: Always keep `AGENT_SSH_PATH` pointed at a dedicated folder with scoped deploy keys rather than your personal host `~/.ssh`.

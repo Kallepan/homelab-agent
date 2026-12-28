@@ -53,17 +53,13 @@ if [[ -n "${GIT_USER_EMAIL:-}" ]]; then
     git config --global user.email "${GIT_USER_EMAIL}"
 fi
 
-# Start detached tmux session on boot so the agent stays alive without an open browser tab
-if ! tmux has-session -t agy 2>/dev/null; then
-    tmux new-session -d -s agy -c /workspace /usr/local/bin/start-agent.sh
-fi
+# Keep container alive and ensure the detached tmux session stays running
+trap 'tmux kill-server 2>/dev/null || true; exit 0' TERM INT
 
-TTYD_ARGS=(-W -p 7681 -t 'titleFixed=Homelab Agent (agy)' -t 'fontSize=14')
-
-if [[ -n "${TTYD_CREDENTIAL:-}" ]]; then
-    TTYD_ARGS+=(-c "${TTYD_CREDENTIAL}")
-else
-    echo "WARNING: TTYD_CREDENTIAL is not set. Anyone who can reach https://agy.infra.home.arpa will have terminal access unless Traefik auth middleware protects this route." >&2
-fi
-
-exec ttyd "${TTYD_ARGS[@]}" tmux new-session -A -s agy -c /workspace /usr/local/bin/start-agent.sh
+while true; do
+    if ! tmux has-session -t agy 2>/dev/null; then
+        tmux new-session -d -s agy -c /workspace /usr/local/bin/start-agent.sh
+    fi
+    sleep 5 &
+    wait $!
+done

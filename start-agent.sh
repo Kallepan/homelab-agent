@@ -3,9 +3,10 @@ set -u
 
 cd /workspace || exit 1
 
-# Sync mise tools visibly inside tmux so ttyd stays immediately reachable on first boot
+# Sync mise tools visibly inside tmux on startup
+# Unset GITLAB_TOKEN during install so mise does not send a self-hosted/scoped token to public gitlab.com for glab
 echo "Syncing mise tools..."
-if ! mise install --yes; then
+if ! env -u GITLAB_TOKEN -u MISE_GITLAB_TOKEN mise install --yes; then
     echo "WARNING: One or more mise tools failed to install. Continuing startup..." >&2
 fi
 mise reshim || true

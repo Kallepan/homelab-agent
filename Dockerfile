@@ -2,8 +2,6 @@ FROM docker:27-cli AS docker-cli
 
 FROM ubuntu:24.04
 
-ARG TTYD_VERSION=1.7.7
-
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -16,6 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iputils-ping \
     jq \
     less \
+    libatomic1 \
     nano \
     netcat-openbsd \
     openssh-client \
@@ -29,11 +28,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     unzip \
     vim \
     && rm -rf /var/lib/apt/lists/*
-
-# Install official ttyd static binary (amd64)
-RUN curl -fsSL "https://github.com/tsl0922/ttyd/releases/download/${TTYD_VERSION}/ttyd.x86_64" \
-        -o /usr/local/bin/ttyd \
-    && chmod +x /usr/local/bin/ttyd
 
 # Copy docker CLI binary and plugins (includes docker compose)
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
@@ -70,7 +64,5 @@ ENV MISE_YES=1
 RUN agy --version && mise --version && docker --version && docker compose version
 
 WORKDIR /workspace
-
-EXPOSE 7681
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

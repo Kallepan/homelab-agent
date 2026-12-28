@@ -6,7 +6,6 @@ services:
     restart: unless-stopped
     init: true
     environment:
-      TTYD_CREDENTIAL: ${TTYD_CREDENTIAL:-}
       AGY_FLAGS: ${AGY_FLAGS:---mode auto}
       TZ: ${TZ:-UTC}
       GIT_USER_NAME: ${GIT_USER_NAME:-}
@@ -27,18 +26,6 @@ services:
       - ${AGENT_SSH_PATH:-./ssh}:/config/ssh:ro
       # Host Docker socket (for rootless Docker, set DOCKER_SOCK_PATH=/run/user/<uid>/docker.sock)
       - ${DOCKER_SOCK_PATH:-/var/run/docker.sock}:/var/run/docker.sock
-    networks:
-      - proxy
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.agy.rule=Host(`agy.infra.home.arpa`)"
-      - "traefik.http.routers.agy.entrypoints=websecure"
-      - "traefik.http.routers.agy.tls=true"
-      - "traefik.http.services.agy.loadbalancer.server.port=7681"
-
-networks:
-  proxy:
-    external: true
 
 volumes:
   agy_data:
