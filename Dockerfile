@@ -51,6 +51,10 @@ RUN printf '%s\n' \
     'set -g default-terminal "tmux-256color"' \
     'set -g history-limit 50000' \
     'set -g status-right "homelab-agent | %H:%M"' \
+    'set -s set-clipboard on' \
+    'set -g allow-passthrough on' \
+    'set -as terminal-features ",*:clipboard"' \
+    'bind m set -g mouse \; display-message "mouse #{?mouse,ON,OFF}"' \
     > /root/.tmux.conf \
     && printf '\n%s\n' 'eval "$(mise activate bash)"' >> /root/.bashrc
 

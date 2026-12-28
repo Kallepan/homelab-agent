@@ -65,6 +65,7 @@ Connect over SSH and attach directly to the persistent `agy` `tmux` session:
 4. **Quick Termux tips**:
    - Use the extra-keys row above the keyboard for `CTRL`, `ESC`, and `TAB`.
    - Pinch to zoom to adjust font size comfortably.
+   - **Copying text**: OSC 52 clipboard sync is enabled (copying in `tmux` or `agy` copies directly to your clipboard over SSH). For native Android long-press selection handles in Termux, press `Ctrl+b m` to toggle `tmux` mouse mode OFF (press `Ctrl+b m` again to turn scrolling back ON).
    - Detach safely without stopping the agent using `Ctrl+b d` (or simply close Termux).
    - Connect over your LAN or VPN (WireGuard/Tailscale) when away from home.
 
@@ -99,6 +100,7 @@ The baseline [mise.toml](mise.toml) installs:
   - `Ctrl+b c` — open a new shell window inside the container
   - `Ctrl+b n` / `Ctrl+b p` — switch between windows
   - `Ctrl+b [` — scrollback mode (`q` to exit); mouse scrolling is also enabled
+  - `Ctrl+b m` — toggle mouse mode OFF/ON (handy for native text selection; hold `Shift`/`Option` on desktop)
   - `Ctrl+b d` — detach without stopping `agy`
 - **Scheduled autonomous checks**: Use `/schedule` inside `agy` to run recurring monitoring or config-audit tasks.
 - **Optional web/mobile Remote Control**: Run `/remote-control` inside `agy` if you also want to steer the session from Antigravity Mobile or `antigravity.google.com`.
