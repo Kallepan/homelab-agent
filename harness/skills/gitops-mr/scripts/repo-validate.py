@@ -24,6 +24,17 @@ IGNORED_DIRS = {
     ".worktrees", "__pycache__", ".ansible",
 }
 COMPOSE_NAMES = {"docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"}
+RENOVATE_CONFIG_PATHS = (
+    "renovate.json",
+    "renovate.json5",
+    ".renovaterc",
+    ".renovaterc.json",
+    ".renovaterc.json5",
+    ".github/renovate.json",
+    ".github/renovate.json5",
+    ".gitlab/renovate.json",
+    ".gitlab/renovate.json5",
+)
 JUST_CHECK_RE = re.compile(r"(?m)^check(?:\s+[^:]*)?:")
 K8S_APIVERSION_RE = re.compile(r"(?m)^apiVersion\s*:")
 K8S_KIND_RE = re.compile(r"(?m)^kind\s*:")
@@ -147,7 +158,69 @@ def build_kubeconform_cmd(use_crd_schemas: bool) -> list[str]:
     return cmd
 
 
-def discover_checks(root: Path, tf_init: bool = False, use_crd_schemas: bool = True) -> list[Check]:
+def git_changed_files(root: Path) -> set[str]:
+    """Return relative paths added/modified in working tree or on current branch vs default base."""
+    changed: set[str] = set()
+    try:
+        status = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if status.returncode == 0:
+            for line in status.stdout.splitlines():
+                if len(line) < 4:
+                    continue
+                entry = line[3:].strip()
+                if " -> " in entry:
+                    entry = entry.split(" -> ", 1)[1].strip()
+                entry = entry.strip('"')
+                if (root / entry).is_file():
+                    changed.add(entry)
+    except (OSError, subprocess.SubprocessError):
+        return changed
+
+    base_ref = ""
+    for candidate in ("refs/remotes/origin/HEAD", "origin/main", "origin/master", "main", "master"):
+        try:
+            ref_res = subprocess.run(
+                ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", candidate],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if ref_res.returncode == 0:
+                base_ref = candidate
+                break
+        except (OSError, subprocess.SubprocessError):
+            break
+
+    if base_ref:
+        try:
+            diff = subprocess.run(
+                ["git", "-C", str(root), "diff", "--name-only", "--diff-filter=ACMR", f"{base_ref}...HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if diff.returncode == 0:
+                for line in diff.stdout.splitlines():
+                    entry = line.strip()
+                    if entry and (root / entry).is_file():
+                        changed.add(entry)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    return changed
+
+
+def discover_checks(
+    root: Path,
+    tf_init: bool = False,
+    use_crd_schemas: bool = True,
+    force_renovate: bool = False,
+) -> list[Check]:
     """Return auto-detected read-only checks for root."""
     files = walk_files(root)
     rel = lambda p: str(p.relative_to(root))  # noqa: E731
@@ -407,6 +480,35 @@ def discover_checks(root: Path, tf_init: bool = False, use_crd_schemas: bool = T
             )
         )
 
+    # Conditional Renovate config validation (runs only when Renovate files changed or --renovate passed)
+    existing_renovate = [p for p in RENOVATE_CONFIG_PATHS if (root / p).is_file()]
+    if existing_renovate:
+        if force_renovate:
+            selected_renovate = existing_renovate
+        else:
+            changed = git_changed_files(root)
+            selected_renovate = [p for p in existing_renovate if p in changed]
+        if selected_renovate:
+            if shutil.which("renovate-config-validator"):
+                ren_cmd = ["renovate-config-validator", "--strict", "--no-global", *selected_renovate]
+                ren_skip = None
+            elif shutil.which("npx"):
+                ren_cmd = [
+                    "npx", "--yes", "--package", "renovate", "--",
+                    "renovate-config-validator", "--strict", "--no-global", *selected_renovate,
+                ]
+                ren_skip = None
+            else:
+                ren_cmd = ["renovate-config-validator", "--strict", "--no-global", *selected_renovate]
+                ren_skip = "neither renovate-config-validator nor npx installed"
+            checks.append(
+                Check(
+                    f"renovate-config-validator ({len(selected_renovate)} file(s))",
+                    ren_cmd,
+                    skip_reason=ren_skip,
+                )
+            )
+
     # Docker Compose files
     compose_files = [
         p for p in files
@@ -479,6 +581,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Disable Datree CRDs-catalog remote schema lookup in kubeconform.",
     )
+    parser.add_argument(
+        "--renovate",
+        action="store_true",
+        help="Validate Renovate config files even if unchanged in git.",
+    )
     args = parser.parse_args(argv)
 
     root = Path(args.repo_dir).resolve()
@@ -486,7 +593,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: Directory not found: {root}", file=sys.stderr)
         return 1
 
-    checks = discover_checks(root, tf_init=args.tf_init, use_crd_schemas=not args.no_crd_schemas)
+    checks = discover_checks(
+        root,
+        tf_init=args.tf_init,
+        use_crd_schemas=not args.no_crd_schemas,
+        force_renovate=args.renovate,
+    )
     if not checks:
         print(f"No automated checks detected in {root}.")
         return 0

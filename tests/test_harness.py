@@ -727,6 +727,67 @@ class TestSkillHelperScripts(unittest.TestCase):
         self.assertEqual([c["Names"] for c in healthy], ["web"])
         self.assertEqual([c["Names"] for c in flagged], ["worker", "db"])
 
+    def test_repo_validate_conditional_renovate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
+            renovate_cfg = root / "renovate.json"
+            renovate_cfg.write_text('{"extends": ["config:recommended"]}\n', encoding="utf-8")
+            subprocess.run(["git", "add", "renovate.json"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True, env=env)
+
+            # Unchanged on main: should NOT trigger renovate-config-validator
+            unchanged = subprocess.run(
+                ["python3", str(self.REPO_VALIDATE), str(root), "--list"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+            self.assertNotIn("renovate-config-validator", unchanged.stdout)
+
+            # Explicit --renovate flag: DOES trigger renovate-config-validator
+            forced = subprocess.run(
+                ["python3", str(self.REPO_VALIDATE), str(root), "--list", "--renovate"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(forced.returncode, 0, forced.stderr)
+            self.assertIn("renovate-config-validator", forced.stdout)
+            self.assertIn("--strict --no-global renovate.json", forced.stdout)
+
+            # Modified in working tree on feature branch: DOES trigger automatically
+            subprocess.run(["git", "checkout", "-b", "chore/renovate"], cwd=root, check=True, capture_output=True)
+            renovate_cfg.write_text('{"extends": ["config:best-practices"]}\n', encoding="utf-8")
+            dirty = subprocess.run(
+                ["python3", str(self.REPO_VALIDATE), str(root), "--list"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(dirty.returncode, 0, dirty.stderr)
+            self.assertIn("renovate-config-validator", dirty.stdout)
+
+            # Committed on feature branch vs main: still DOES trigger automatically
+            subprocess.run(["git", "add", "renovate.json"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["git", "commit", "-m", "update renovate"], cwd=root, check=True, capture_output=True, env=env)
+            committed = subprocess.run(
+                ["python3", str(self.REPO_VALIDATE), str(root), "--list"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(committed.returncode, 0, committed.stderr)
+            self.assertIn("renovate-config-validator", committed.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
