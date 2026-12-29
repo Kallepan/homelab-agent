@@ -1,63 +1,97 @@
 ---
 name: gitops-mr
 description: >-
-  Use this skill when making, committing, pushing, or proposing any change to
-  the homelab GitOps repository in /workspace via a GitLab Merge Request.
+  Use this skill when given a repository and change description to implement,
+  validate, commit, push, and open a GitLab Merge Request or GitHub Pull
+  Request end-to-end and return the PR/MR link.
 ---
 
-# GitOps Merge Request Workflow
+# Autonomous GitOps PR / MR Workflow (GitHub & GitLab)
 
-All infrastructure and configuration changes must flow through a GitLab Merge Request on a feature branch. Never push to `main`/`master`, force-push, or merge MRs automatically.
+All infrastructure and repository changes must flow through a feature branch and a **GitLab Merge Request** or **GitHub Pull Request** (matching the repo's remote forge). Never push directly to `main`/`master`, force-push, or merge PRs/MRs automatically.
 
 ## Steps
 
-1. **Check repository state and create a feature branch**
+1. **Prepare the repository and an isolated worktree**
+   Run [prepare-repo.sh](./scripts/prepare-repo.sh) with the target repo (`github:owner/repo`, `gitlab:group/repo`, full URL, or `/workspace/<name>`) and a descriptive feature branch (`feat/...`, `fix/...`, `chore/...`, `docs/...`):
    ```bash
-   git status
-   git fetch origin
-   git checkout -b <type>/<short-slug> origin/main
+   ./scripts/prepare-repo.sh <repo-url-or-path> <type>/<short-slug>
    ```
-   Use prefixes such as `fix/`, `feat/`, `chore/`, or `docs/`. If the default branch is `master`, branch from `origin/master`.
+   Use the printed `WORKTREE_DIR` for all edits and commands, and remember `REPO_DIR`, `DEFAULT_BRANCH`, `BRANCH`, and `FORGE` (`github` or `gitlab`).
 
-2. **Make minimal, scoped edits**
-   Follow any repository-level or subdirectory `AGENTS.md` conventions in `/workspace`.
+2. **Discover repository rules and checks**
+   Inside `WORKTREE_DIR`, check for and follow any:
+   - `AGENTS.md` (root and relevant subdirectories)
+   - `README.md`, `justfile`, or `Makefile`
+   - CI definitions (`.github/workflows/`, `.gitlab-ci.yml`, `.forgejo/workflows/`)
 
-3. **Run local validation before committing**
-   Match the validation command to the changed files:
+3. **Implement minimal, scoped changes**
+   Keep edits strictly focused on the requested task and aligned with existing repo conventions.
+
+4. **Run local validation and fix failures**
+   Run the repo's own check targets first (e.g., `just check`, test suites, linters), plus stack-specific checks as applicable:
    - Compose: `docker compose -f <compose-file> config > /dev/null`
    - Kustomize / Helm: `kubectl kustomize <dir> > /dev/null` or `helm lint <chart> && helm template <rel> <chart> > /dev/null`
    - Terraform / OpenTofu: `tofu fmt -check -recursive`, `tofu validate`, `tflint`, `tofu plan`
-   - Ansible: `ansible-playbook --syntax-check <playbook>` and `--check --diff`
+   - Ansible: `yamllint .`, `ansible-lint`, `ansible-playbook --syntax-check <playbook>` (and `--check --diff` when applicable)
+   Re-run checks after fixing any failures until everything passes.
 
-4. **Audit staged diff for secrets**
+5. **Audit staged diff for scope and secrets**
    ```bash
-   git add <specific-files>
-   git diff --cached --name-only
-   git diff --cached
+   git -C "$WORKTREE_DIR" add <specific-files>
+   git -C "$WORKTREE_DIR" diff --cached --name-only
+   git -C "$WORKTREE_DIR" diff --cached
    ```
-   Confirm no plaintext credentials, `.env` files, private keys, or unencrypted Kubernetes `Secret` manifests are staged. Encrypted files must contain `sops:` metadata and `ENC[AES256_GCM,` markers.
+   Confirm no unintended files, plaintext credentials, `.env` files, private keys, or unencrypted Kubernetes `Secret` manifests are staged.
 
-5. **Commit and push the feature branch**
+6. **Commit and push the feature branch**
    ```bash
-   git commit -m "<type>(<scope>): <concise summary>"
-   git push -u origin <branch-name>
-   ```
-
-6. **Open the GitLab Merge Request**
-   Prefer the `gitlab` MCP server when available, or fall back to `glab`:
-   ```bash
-   glab mr create --fill --target-branch main --title "<type>(<scope>): <summary>" --description "$(cat <<'EOF'
-   ## Summary
-   - What changed and why (include root cause if fixing an incident).
-
-   ## Validation
-   - Commands run locally and their result.
-
-   ## Rollback
-   - How to revert safely if the change causes issues after merge.
-   EOF
-   )"
+   git -C "$WORKTREE_DIR" commit -m "<type>(<scope>): <concise summary>"
+   git -C "$WORKTREE_DIR" push -u origin "$BRANCH"
    ```
 
-7. **Check CI pipeline status**
-   Inspect the triggered GitLab pipeline via `gitlab` MCP or `glab mr view` / `glab ci status`. Report the MR URL, pipeline status, and any follow-up notes. Do **not** merge the MR.
+7. **Open the PR / MR based on `FORGE` (never auto-merge)**
+   - **If `FORGE=gitlab`**: Prefer the `gitlab` MCP server, or fall back to `glab`:
+     ```bash
+     glab mr create --target-branch "$DEFAULT_BRANCH" --title "<type>(<scope>): <summary>" --description "$(cat <<'EOF'
+     ## Summary
+     - What changed and why (include root cause if fixing an incident).
+
+     ## Validation
+     - Commands run locally and their result.
+
+     ## Rollback
+     - How to revert safely if the change causes issues after merge.
+     EOF
+     )"
+     ```
+     Then check pipeline status via `gitlab` MCP or `glab ci status`.
+
+   - **If `FORGE=github`**: Prefer the `github` MCP server, or fall back to `gh`:
+     ```bash
+     gh pr create --base "$DEFAULT_BRANCH" --head "$BRANCH" --title "<type>(<scope>): <summary>" --body "$(cat <<'EOF'
+     ## Summary
+     - What changed and why (include root cause if fixing an incident).
+
+     ## Validation
+     - Commands run locally and their result.
+
+     ## Rollback
+     - How to revert safely if the change causes issues after merge.
+     EOF
+     )"
+     ```
+     Then check workflow status via `github` MCP (`actions`) or `gh pr checks`.
+
+8. **Clean up the temporary worktree**
+   ```bash
+   git -C "$REPO_DIR" worktree remove "$WORKTREE_DIR"
+   ```
+
+9. **Return a clear final report**
+   Always include:
+   - Clickable **PR / MR link**
+   - Branch mapping (`<branch>` → `<default_branch>`)
+   - Concise summary of changes
+   - Validation commands run and results
+   - Current CI / workflow status

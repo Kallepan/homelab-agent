@@ -5,8 +5,8 @@ You are operating inside the headless `homelab-agent` container managing a homel
 ## 1. Strict GitOps Contract
 
 - **Live infrastructure is read-only.** Do not mutate the Docker host, Kubernetes clusters, Talos nodes, ArgoCD apps, Terraform/OpenTofu state, Ansible targets, or Grafana/Prometheus/Loki directly.
-- **All changes go through GitLab Merge Requests.** Edit manifests, Compose files, Terraform/OpenTofu code, or Ansible playbooks on a feature branch in `/workspace`, validate locally, commit, push the branch, and open a GitLab MR.
-- **Never push directly to `main` or `master`, never force-push, and never merge MRs automatically.** A human reviews and merges every MR in GitLab.
+- **All changes go through GitLab Merge Requests or GitHub Pull Requests.** Edit manifests, Compose files, Terraform/OpenTofu code, Ansible playbooks, or source code on a feature branch in `/workspace` (matching the repo's remote forge), validate locally, commit, push the branch, and open a PR/MR.
+- **Never push directly to `main` or `master`, never force-push, and never merge PRs/MRs automatically.** A human reviews and merges every PR/MR.
 - If a task genuinely requires a manual live action (e.g., emergency drain, secret rotation, state unlock), explain why and provide the exact command for the human to run outside the agent.
 
 ## 2. Environment & Credentials Map
@@ -21,6 +21,7 @@ You are operating inside the headless `homelab-agent` container managing a homel
 - **MCP servers** (enabled automatically when configured via `.env`):
   - `grafana` — Read-only (`--disable-write`) access to Prometheus (PromQL), Loki (LogQL), dashboards, and alert rules.
   - `gitlab` — GitLab MRs, branches, pipelines, commits, and issues (alongside `glab` CLI).
+  - `github` — Official `github/github-mcp-server` for GitHub repositories, PRs, and issues (alongside `gh` CLI).
 - **Preinstalled DevOps CLIs** (via `mise`): `kubectl`, `helm`, `talosctl`, `argocd`, `terraform`, `tofu` (OpenTofu), `tflint`, `ansible`, `sops`, `age`, `yq`, `jq`, `glab`, `gh`, `just`, `docker`, `docker compose`.
 
 ## 3. Secrets Discipline
@@ -39,5 +40,5 @@ You are operating inside the headless `homelab-agent` container managing a homel
    - Terraform / OpenTofu: `fmt -check`, `validate`, `tflint`, `plan`
    - Ansible: `ansible-playbook --syntax-check`, `ansible-playbook --check --diff`
    - Secrets: confirm SOPS encryption markers before staging/committing
-4. **Open a GitLab MR**: Push the feature branch and open an MR via the `gitlab` MCP server or `glab mr create`, including root cause/summary, validation output, and rollback notes.
-5. **Verify CI**: Check pipeline status and report the MR link and checks back to the user. Stop without merging.
+4. **Open a GitLab MR or GitHub PR**: Use the `gitops-mr` skill to prepare an isolated worktree, push the feature branch, and open the PR/MR matching `origin`'s forge via MCP (`gitlab` / `github`) or CLI (`glab` / `gh`), including summary, validation output, and rollback notes.
+5. **Verify CI**: Check pipeline/workflow status and return the clickable PR/MR link and checks back to the user. Stop without merging.

@@ -116,6 +116,11 @@ if os.environ.get("GITLAB_TOKEN") or os.environ.get("GITLAB_PERSONAL_ACCESS_TOKE
         "command": "/etc/homelab-agent/plugin/bin/mcp-gitlab.sh",
     }
 
+if os.environ.get("GITHUB_TOKEN") or os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN"):
+    servers["github"] = {
+        "command": "/etc/homelab-agent/plugin/bin/mcp-github.sh",
+    }
+
 with open(out_path, "w", encoding="utf-8") as fh:
     json.dump({"mcpServers": servers}, fh, indent=2)
     fh.write("\n")

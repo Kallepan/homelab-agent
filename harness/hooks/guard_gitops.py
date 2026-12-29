@@ -89,6 +89,7 @@ GLOBAL_VALUE_FLAGS = {
     "terraform": {"-chdir"},
     "tofu": {"-chdir"},
     "git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"},
+    "gh": {"-R", "--repo", "--hostname"},
     "glab": {"-R", "--repo", "--hostname"},
     "ansible-playbook": {"-i", "--inventory", "--inventory-file", "-l", "--limit", "-t", "--tags", "--skip-tags", "-u", "--user", "-e", "--extra-vars", "--vault-password-file", "--vault-id", "-f", "--forks", "--private-key", "--key-file", "-b", "--become-method", "--become-user"},
     "ansible": {"-i", "--inventory", "--inventory-file", "-l", "--limit", "-u", "--user", "-e", "--extra-vars", "-a", "--args", "-m", "--module-name", "--vault-password-file", "--vault-id", "-f", "--forks", "--private-key", "--key-file", "--become-method", "--become-user"},
@@ -501,6 +502,13 @@ def check_git(args: list[str], cwd: str) -> str | None:
     return None
 
 
+def check_gh(args: list[str]) -> str | None:
+    pos, _ = extract_subcommands(args, "gh")
+    if len(pos) >= 2 and pos[0] == "pr" and pos[1] == "merge":
+        return "Strict GitOps policy: 'gh pr merge' is blocked. A human must review and merge Pull Requests in GitHub."
+    return None
+
+
 def check_glab(args: list[str]) -> str | None:
     pos, _ = extract_subcommands(args, "glab")
     if len(pos) >= 2 and pos[0] == "mr" and pos[1] == "merge":
@@ -535,6 +543,8 @@ def evaluate_segment(segment: str, cwd: str) -> str | None:
         return check_ansible(args)
     if binary == "git":
         return check_git(args, cwd)
+    if binary == "gh":
+        return check_gh(args)
     if binary == "glab":
         return check_glab(args)
     return None

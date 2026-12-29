@@ -1,4 +1,5 @@
 FROM docker:27-cli AS docker-cli
+FROM ghcr.io/github/github-mcp-server:latest AS github-mcp
 
 FROM ubuntu:24.04
 
@@ -32,6 +33,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 
+# Copy official GitHub MCP server binary
+COPY --from=github-mcp /server/github-mcp-server /usr/local/bin/github-mcp-server
+
 # Install mise (manages on-demand CLI binaries and runtimes)
 RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
 
@@ -44,7 +48,7 @@ COPY git-credential-env /usr/local/bin/git-credential-env
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY start-agent.sh /usr/local/bin/start-agent.sh
 RUN chmod +x /usr/local/bin/git-credential-env /usr/local/bin/entrypoint.sh /usr/local/bin/start-agent.sh \
-    /etc/homelab-agent/plugin/hooks/*.py /etc/homelab-agent/plugin/bin/*.sh
+    && find /etc/homelab-agent/plugin -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod +x {} +
 
 # Configure bash environment to activate mise
 RUN printf '\n%s\n' 'eval "$(mise activate bash)"' >> /root/.bashrc
@@ -60,7 +64,7 @@ ENV REQUESTS_CA_BUNDLE="/etc/ssl/certs/ca-certificates.crt"
 ENV NODE_EXTRA_CA_CERTS="/etc/ssl/certs/ca-certificates.crt"
 ENV UV_NATIVE_TLS="true"
 
-RUN agy --version && mise --version && docker --version && docker compose version
+RUN agy --version && mise --version && docker --version && docker compose version && github-mcp-server --version
 
 WORKDIR /workspace
 

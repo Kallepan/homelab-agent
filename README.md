@@ -78,14 +78,14 @@ The container ships a native Antigravity plugin (`homelab-harness`) implementing
 
 - **Rules** ([harness/rules/AGENTS.md](harness/rules/AGENTS.md)): Global operating doctrine, credential map, SOPS/age secret discipline, and triage → validate → MR workflow.
 - **Skills** (`harness/skills/`):
-  - `gitops-mr` — feature branch, validation, secret audit, and GitLab MR creation without auto-merging
+  - `gitops-mr` — end-to-end dual-forge GitHub PR & GitLab MR workflow using isolated git worktrees ([prepare-repo.sh](harness/skills/gitops-mr/scripts/prepare-repo.sh)), local validation, secret audit, CI check, and PR/MR link reporting without auto-merging
   - `observability-triage` — read-only Prometheus (PromQL) & Loki (LogQL) investigations via the `grafana` MCP server
   - `k8s-talos-argocd` — read-only `kubectl`, `talosctl`, and `argocd` diagnostics plus Kustomize/Helm validation
   - `docker-compose-triage` — read-only container/stack inspection and Compose YAML validation
   - `iac-terraform-ansible` — read-only `terraform`/`tofu` planning and Ansible `--syntax-check`/`--check` dry runs
   - `sops-secrets` — safe inspection, encryption, and verification of SOPS + `age` secrets
 - **Lifecycle Hooks** ([harness/hooks.json](harness/hooks.json)):
-  - `guard_gitops.py` (`PreToolUse` on `run_command`) — blocks mutating live Docker/Compose, `kubectl`, `helm`, `argocd`, `talosctl`, `terraform`/`tofu`, and non-check Ansible commands, force-pushes, pushes to `main`/`master`, `glab mr merge`, and `git commit` with staged plaintext secrets.
+  - `guard_gitops.py` (`PreToolUse` on `run_command`) — blocks mutating live Docker/Compose, `kubectl`, `helm`, `argocd`, `talosctl`, `terraform`/`tofu`, and non-check Ansible commands, force-pushes, pushes to `main`/`master`, `gh pr merge` / `glab mr merge`, and `git commit` with staged plaintext secrets.
   - `guard_secrets_write.py` (`PreToolUse` on `write_file|edit_file`) — blocks writing plaintext private keys, `AGE-SECRET-KEY-1...`, unencrypted Kubernetes `Secret` manifests, or credential files (`.env`, `keys.txt`, `kubeconfig`, `talosconfig`) inside `/workspace`.
 
 For local iteration without rebuilding the image, uncomment the optional `./harness:/etc/homelab-agent/plugin:ro` mount in [docker-compose.yml](docker-compose.yml).
@@ -110,6 +110,7 @@ Tokens are read from the environment on demand and never written to disk in plai
 On startup, `entrypoint.sh` generates a zero-secret `mcp_config.json` inside the `homelab-harness` plugin from wrapper scripts in `harness/bin/`:
 - **`grafana`** (`harness/bin/mcp-grafana.sh`, runs `uvx mcp-grafana --disable-write`) — enabled when both `GRAFANA_URL` and `GRAFANA_SERVICE_ACCOUNT_TOKEN` are set. Provides read-only access to Prometheus, Loki, alerts, and dashboards.
 - **`gitlab`** (`harness/bin/mcp-gitlab.sh`, runs `npx -y @zereight/mcp-gitlab`) — enabled when `GITLAB_TOKEN` is set (supports optional `GITLAB_API_URL` and `GITLAB_ALLOWED_PROJECT_IDS`).
+- **`github`** (`harness/bin/mcp-github.sh`, runs baked-in `github-mcp-server stdio`) — enabled when `GITHUB_TOKEN` is set (supports optional `GITHUB_TOOLSETS`).
 
 You can still add extra MCP servers interactively using `agy mcp add` or `/mcp` inside a session—everything persists in `agy_data` (`/root/.gemini`).
 
@@ -141,6 +142,19 @@ To run the harness checks locally:
 bash -n entrypoint.sh start-agent.sh git-credential-env harness/bin/*.sh
 python3 -m unittest discover -s tests -v
 ```
+
+### Local Build & Publish (`justfile`)
+To build and push `ghcr.io/kallepan/homelab-agent` (`linux/amd64`) locally without using GitHub Actions minutes:
+
+```bash
+just validate        # Run shell checks, unit tests, and compose validation
+just login           # Log in to ghcr.io via GITHUB_TOKEN or gh auth token
+just build           # Build locally (tagged :local, not pushed)
+just publish         # Validate, cross-build, and push sha-<7char> + latest (and v* tag if present)
+just publish-fresh   # Same as publish, with --no-cache for fresh agy CLI and OS updates
+```
+
+Override defaults via environment variables if needed: `AGENT_IMAGE_REPO`, `PLATFORM`, `GHCR_USER`, or `ALLOW_DIRTY=1`.
 
 - **Triggers**:
   - Push to `main` or `v*` tags (builds and pushes `latest` on default branch, branch/tag/semver/SHA tags)

@@ -121,7 +121,15 @@ class TestHarnessStructure(unittest.TestCase):
     def test_mcp_wrapper_scripts(self) -> None:
         bin_dir = HARNESS_DIR / "bin"
         scripts = sorted(bin_dir.glob("*.sh"))
-        self.assertGreaterEqual(len(scripts), 2, "Expected grafana and gitlab MCP wrapper scripts")
+        self.assertGreaterEqual(len(scripts), 3, "Expected grafana, gitlab, and github MCP wrapper scripts")
+        for script in scripts:
+            self.assertTrue(script.stat().st_mode & stat.S_IXUSR, f"Not executable: {script}")
+            res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=5)
+            self.assertEqual(res.returncode, 0, f"bash -n failed for {script}: {res.stderr}")
+
+    def test_skill_scripts(self) -> None:
+        scripts = sorted(HARNESS_DIR.glob("skills/*/scripts/*.sh"))
+        self.assertGreaterEqual(len(scripts), 1, "Expected at least one skill helper script")
         for script in scripts:
             self.assertTrue(script.stat().st_mode & stat.S_IXUSR, f"Not executable: {script}")
             res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=5)
@@ -155,6 +163,7 @@ class TestGuardGitOpsHook(unittest.TestCase):
             "ansible-playbook --check --diff site.yml",
             "ansible all -m ping",
             "git push -u origin feat/update-ingress",
+            "gh pr list",
             'grep "kubectl apply" README.md',
             "docker compose ps",
         ]
@@ -179,6 +188,7 @@ class TestGuardGitOpsHook(unittest.TestCase):
             "docker system prune -af",
             "git push --force origin feat/x",
             "git push origin main",
+            "gh pr merge 12",
             "glab mr merge 42",
             "echo ok && kubectl apply -f x.yaml",
             "echo $(kubectl delete pod x)",
@@ -312,6 +322,114 @@ class TestGuardSecretsWriteHook(unittest.TestCase):
             with self.subTest(tool=tool_name, path=args["Path"]):
                 res = self.check_write(tool_name, args)
                 self.assertEqual(res["decision"], "allow", f"Should allow {tool_name} {args['Path']}: {res}")
+
+
+class TestPrepareRepoScript(unittest.TestCase):
+    PREPARE_SCRIPT = HARNESS_DIR / "skills" / "gitops-mr" / "scripts" / "prepare-repo.sh"
+
+    @staticmethod
+    def _parse_kv(stdout: str) -> dict[str, str]:
+        data: dict[str, str] = {}
+        for line in stdout.splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                data[k] = v
+        return data
+
+    def test_rejects_protected_branch_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for branch in ("main", "master"):
+                proc = subprocess.run(
+                    [str(self.PREPARE_SCRIPT), "github:owner/repo", branch, tmp],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertNotEqual(proc.returncode, 0, f"Expected failure for protected branch {branch}")
+
+    def test_clone_and_isolated_worktrees(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bare = root / "remote" / "demo.git"
+            seed = root / "seed"
+            workspace = root / "workspace"
+            bare.parent.mkdir(parents=True)
+            seed.mkdir(parents=True)
+            env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Test",
+                "GIT_AUTHOR_EMAIL": "test@example.com",
+                "GIT_COMMITTER_NAME": "Test",
+                "GIT_COMMITTER_EMAIL": "test@example.com",
+            }
+            subprocess.run(["git", "init", "--bare", "-b", "main", str(bare)], check=True, capture_output=True)
+            subprocess.run(["git", "init", "-b", "main", str(seed)], check=True, capture_output=True)
+            (seed / "README.md").write_text("hello\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(seed), "add", "README.md"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(seed), "commit", "-m", "init"], check=True, capture_output=True, env=env)
+            subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", f"file://{bare}"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+            # First run clones bare repo and creates worktree
+            proc1 = subprocess.run(
+                [str(self.PREPARE_SCRIPT), f"file://{bare}", "feat/one", str(workspace)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(proc1.returncode, 0, proc1.stderr)
+            info1 = self._parse_kv(proc1.stdout)
+            self.assertEqual(info1["DEFAULT_BRANCH"], "main")
+            self.assertEqual(info1["BRANCH"], "feat/one")
+            self.assertEqual(info1["FORGE"], "unknown")
+            self.assertTrue(Path(info1["WORKTREE_DIR"]).is_dir())
+            self.assertIn(".worktrees", info1["WORKTREE_DIR"])
+
+            # Second run reuses cloned repo and creates a second isolated worktree
+            proc2 = subprocess.run(
+                [str(self.PREPARE_SCRIPT), info1["REPO_DIR"], "fix/two", str(workspace)],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(proc2.returncode, 0, proc2.stderr)
+            info2 = self._parse_kv(proc2.stdout)
+            self.assertEqual(info2["REPO_DIR"], info1["REPO_DIR"])
+            self.assertNotEqual(info2["WORKTREE_DIR"], info1["WORKTREE_DIR"])
+            self.assertTrue(Path(info1["WORKTREE_DIR"]).is_dir())
+            self.assertTrue(Path(info2["WORKTREE_DIR"]).is_dir())
+
+            # Test forge detection without hitting network using url.<base>.insteadOf
+            for origin_url, expected_forge, extra_env in (
+                ("https://github.com/example/demo.git", "github", {}),
+                (
+                    "https://gitlab.svc.home.arpa/group/demo.git",
+                    "gitlab",
+                    {"GITLAB_HOST": "gitlab.svc.home.arpa"},
+                ),
+            ):
+                subprocess.run(
+                    ["git", "-C", info1["REPO_DIR"], "remote", "set-url", "origin", origin_url],
+                    check=True,
+                    capture_output=True,
+                )
+                git_env = {
+                    **os.environ,
+                    **extra_env,
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": f"url.file://{bare}.insteadOf",
+                    "GIT_CONFIG_VALUE_0": origin_url,
+                }
+                proc = subprocess.run(
+                    [str(self.PREPARE_SCRIPT), info1["REPO_DIR"], f"chore/{expected_forge}", str(workspace)],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    env=git_env,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                parsed = self._parse_kv(proc.stdout)
+                self.assertEqual(parsed["FORGE"], expected_forge, f"Unexpected forge for {origin_url}: {parsed}")
 
 
 if __name__ == "__main__":
