@@ -98,7 +98,8 @@
       "command(gh run)",
       "command(glab mr)",
       "command(glab ci)",
-      "command(glab issue)"
+      "command(glab issue)",
+      "mcp(homelab-harness_github/create_pull_request)"
     ],
     "deny": [
       "write_file(.git/hooks/)",

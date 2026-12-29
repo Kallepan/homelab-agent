@@ -455,6 +455,7 @@ class TestDefaultSettings(unittest.TestCase):
         deny = data.get("permissions", {}).get("deny", [])
         self.assertIn("read_file(/etc/homelab-agent/plugin/)", allow)
         self.assertIn("read_file(/root/.gemini/config/plugins/homelab-harness/)", allow)
+        self.assertIn("mcp(homelab-harness_github/create_pull_request)", allow)
         for required_script in (
             "command(/etc/homelab-agent/plugin/skills/gitops-mr/scripts/repo-validate.py)",
             "command(/etc/homelab-agent/plugin/skills/k8s-talos-argocd/scripts/cluster-triage.py)",
