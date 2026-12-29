@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -128,12 +129,20 @@ class TestHarnessStructure(unittest.TestCase):
             self.assertEqual(res.returncode, 0, f"bash -n failed for {script}: {res.stderr}")
 
     def test_skill_scripts(self) -> None:
-        scripts = sorted(HARNESS_DIR.glob("skills/*/scripts/*.sh"))
-        self.assertGreaterEqual(len(scripts), 1, "Expected at least one skill helper script")
-        for script in scripts:
+        sh_scripts = sorted(HARNESS_DIR.glob("skills/*/scripts/*.sh"))
+        py_scripts = sorted(HARNESS_DIR.glob("skills/*/scripts/*.py"))
+        self.assertGreaterEqual(len(sh_scripts), 1, "Expected at least one shell helper script")
+        self.assertGreaterEqual(len(py_scripts), 3, "Expected Python helper scripts")
+        for script in sh_scripts:
             self.assertTrue(script.stat().st_mode & stat.S_IXUSR, f"Not executable: {script}")
             res = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, timeout=5)
             self.assertEqual(res.returncode, 0, f"bash -n failed for {script}: {res.stderr}")
+        for script in py_scripts:
+            self.assertTrue(script.stat().st_mode & stat.S_IXUSR, f"Not executable: {script}")
+            comp = subprocess.run(["python3", "-m", "py_compile", str(script)], capture_output=True, text=True, timeout=10)
+            self.assertEqual(comp.returncode, 0, f"py_compile failed for {script}: {comp.stderr}")
+            help_res = subprocess.run(["python3", str(script), "--help"], capture_output=True, text=True, timeout=10)
+            self.assertEqual(help_res.returncode, 0, f"--help failed for {script}: {help_res.stderr}")
 
 
 class TestGuardGitOpsHook(unittest.TestCase):
@@ -430,6 +439,293 @@ class TestPrepareRepoScript(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 parsed = self._parse_kv(proc.stdout)
                 self.assertEqual(parsed["FORGE"], expected_forge, f"Unexpected forge for {origin_url}: {parsed}")
+
+
+class TestDefaultSettings(unittest.TestCase):
+    DEFAULTS_PATH = REPO_ROOT / "settings.defaults.json"
+    MERGE_SCRIPT = REPO_ROOT / "merge-settings.py"
+
+    def test_defaults_json_contents(self) -> None:
+        self.assertTrue(self.DEFAULTS_PATH.is_file(), "settings.defaults.json missing")
+        data = json.loads(self.DEFAULTS_PATH.read_text(encoding="utf-8"))
+        self.assertEqual(data.get("agentMode"), "auto")
+        self.assertIn("/workspace", data.get("trustedWorkspaces", []))
+
+        allow = data.get("permissions", {}).get("allow", [])
+        deny = data.get("permissions", {}).get("deny", [])
+        self.assertIn("read_file(/etc/homelab-agent/plugin/)", allow)
+        self.assertIn("read_file(/root/.gemini/config/plugins/homelab-harness/)", allow)
+        for required_script in (
+            "command(/etc/homelab-agent/plugin/skills/gitops-mr/scripts/repo-validate.py)",
+            "command(/etc/homelab-agent/plugin/skills/k8s-talos-argocd/scripts/cluster-triage.py)",
+            "command(/etc/homelab-agent/plugin/skills/docker-compose-triage/scripts/docker-triage.py)",
+        ):
+            self.assertIn(required_script, allow)
+        for required_deny in (
+            "write_file(/etc/homelab-agent/)",
+            "write_file(/root/.gemini/)",
+            "read_file(/root/.ssh/)",
+            "read_file(/root/.kube/)",
+        ):
+            self.assertIn(required_deny, deny)
+
+    def test_merge_settings_seeds_merges_and_preserves_malformed(self) -> None:
+        self.assertTrue(self.MERGE_SCRIPT.stat().st_mode & stat.S_IXUSR, "merge-settings.py not executable")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "settings.json"
+
+            # 1) Seed fresh file
+            proc = subprocess.run(
+                ["python3", str(self.MERGE_SCRIPT), str(self.DEFAULTS_PATH), str(target)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            seeded = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(seeded["model"], "Orchestrator (Neon)")
+
+            # 2) Preserve user overrides while union-merging lists without duplicates
+            user_cfg = {
+                "colorScheme": "light",
+                "model": "custom-model",
+                "permissions": {
+                    "allow": ["command(ls)", "mcp(github/list_commits)"],
+                },
+                "trustedWorkspaces": ["/workspace", "/workspace/extra"],
+            }
+            target.write_text(json.dumps(user_cfg), encoding="utf-8")
+            proc = subprocess.run(
+                ["python3", str(self.MERGE_SCRIPT), str(self.DEFAULTS_PATH), str(target)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            merged = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(merged["colorScheme"], "light")
+            self.assertEqual(merged["model"], "custom-model")
+            self.assertEqual(merged["permissions"]["allow"].count("command(ls)"), 1)
+            self.assertIn("mcp(github/list_commits)", merged["permissions"]["allow"])
+            self.assertIn("read_file(/etc/homelab-agent/plugin/)", merged["permissions"]["allow"])
+            self.assertIn("write_file(/etc/homelab-agent/)", merged["permissions"]["deny"])
+            self.assertEqual(merged["trustedWorkspaces"].count("/workspace"), 1)
+            self.assertIn("/workspace/extra", merged["trustedWorkspaces"])
+
+            # 3) Leave malformed JSON untouched (exit 0)
+            target.write_text("{not valid json", encoding="utf-8")
+            proc = subprocess.run(
+                ["python3", str(self.MERGE_SCRIPT), str(self.DEFAULTS_PATH), str(target)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(target.read_text(encoding="utf-8"), "{not valid json")
+
+
+def _load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    import sys
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestSkillHelperScripts(unittest.TestCase):
+    REPO_VALIDATE = HARNESS_DIR / "skills" / "gitops-mr" / "scripts" / "repo-validate.py"
+    CLUSTER_TRIAGE = HARNESS_DIR / "skills" / "k8s-talos-argocd" / "scripts" / "cluster-triage.py"
+    DOCKER_TRIAGE = HARNESS_DIR / "skills" / "docker-compose-triage" / "scripts" / "docker-triage.py"
+
+    def test_repo_validate_list_and_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ok.sh").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+            tests_dir = root / "tests"
+            tests_dir.mkdir()
+            (tests_dir / "test_sample.py").write_text(
+                "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n",
+                encoding="utf-8",
+            )
+
+            lst = subprocess.run(
+                ["python3", str(self.REPO_VALIDATE), str(root), "--list"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(lst.returncode, 0, lst.stderr)
+            self.assertIn("bash -n", lst.stdout)
+            self.assertIn("python unittest", lst.stdout)
+
+            ok_run = subprocess.run(
+                ["python3", str(self.REPO_VALIDATE), str(root)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(ok_run.returncode, 0, ok_run.stdout + ok_run.stderr)
+            self.assertIn("[PASS] bash -n", ok_run.stdout)
+            self.assertIn("[PASS] python unittest", ok_run.stdout)
+
+            (root / "broken.sh").write_text("#!/usr/bin/env bash\nif true; then\n", encoding="utf-8")
+            fail_run = subprocess.run(
+                ["python3", str(self.REPO_VALIDATE), str(root)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(fail_run.returncode, 1)
+            self.assertIn("[FAIL] bash -n", fail_run.stdout)
+
+    def test_repo_validate_detects_tf_helm_kustomize_kubeconform(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Terraform directory
+            infra = root / "infra"
+            infra.mkdir()
+            (infra / "main.tf").write_text('terraform {}\n', encoding="utf-8")
+
+            # Helm chart with templates/
+            chart = root / "charts" / "demo"
+            (chart / "templates").mkdir(parents=True)
+            (chart / "Chart.yaml").write_text("apiVersion: v2\nname: demo\nversion: 0.1.0\n", encoding="utf-8")
+            (chart / "templates" / "cm.yaml").write_text("apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n", encoding="utf-8")
+
+            # Kustomize overlay
+            k8s = root / "k8s"
+            k8s.mkdir()
+            (k8s / "kustomization.yaml").write_text("apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n", encoding="utf-8")
+
+            # Standalone K8s manifest + SOPS-encrypted manifest (latter must be skipped from standalone kubeconform)
+            manifests = root / "manifests"
+            manifests.mkdir()
+            (manifests / "deploy.yaml").write_text("apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n", encoding="utf-8")
+            (manifests / "secret.enc.yaml").write_text(
+                "apiVersion: v1\nkind: Secret\nmetadata:\n  name: s\nsops:\n  version: 3.9.0\n",
+                encoding="utf-8",
+            )
+
+            lst = subprocess.run(
+                ["python3", str(self.REPO_VALIDATE), str(root), "--list"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(lst.returncode, 0, lst.stderr)
+            out = lst.stdout
+            self.assertIn("fmt -check infra", out)
+            self.assertIn("tflint infra", out)
+            self.assertIn("validate infra", out)
+            self.assertIn("helm lint charts/demo", out)
+            self.assertIn("helm template charts/demo", out)
+            self.assertIn("kubectl kustomize k8s", out)
+            self.assertIn("manifests/deploy.yaml", out)
+            self.assertNotIn("secret.enc.yaml", out)
+            self.assertIn("datreeio/CRDs-catalog", out)
+
+    def test_repo_validate_security_infra_code_and_syntax(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "valid.json").write_text('{"ok": true}\n', encoding="utf-8")
+            (root / "config.toml").write_text('[section]\nkey = "value"\n', encoding="utf-8")
+            (root / "run.sh").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+            (root / "Dockerfile").write_text("FROM alpine:3.20\n", encoding="utf-8")
+            wf = root / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            (wf / "ci.yml").write_text("name: CI\non: push\n", encoding="utf-8")
+            (root / "app.py").write_text("print('hi')\n", encoding="utf-8")
+            (root / "go.mod").write_text("module example.com/demo\ngo 1.22\n", encoding="utf-8")
+            pb = root / "playbooks"
+            pb.mkdir()
+            (pb / "site.yml").write_text("---\n- hosts: all\n  tasks: []\n", encoding="utf-8")
+
+            lst = subprocess.run(
+                ["python3", str(self.REPO_VALIDATE), str(root), "--list"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(lst.returncode, 0, lst.stderr)
+            out = lst.stdout
+            for expected in (
+                "gitleaks dir --redact",
+                "json syntax",
+                "toml syntax",
+                "shellcheck",
+                "hadolint Dockerfile",
+                "actionlint",
+                "ruff check",
+                "go vet",
+                "go test",
+                "ansible-playbook --syntax-check playbooks/site.yml",
+            ):
+                self.assertIn(expected, out)
+
+            # Verify built-in JSON syntax validation catches malformed JSON
+            (root / "bad.json").write_text("{broken", encoding="utf-8")
+            mod = _load_module("repo_validate", self.REPO_VALIDATE)
+            ok, rc, err = mod.validate_json_files(root, [root / "bad.json"])
+            self.assertFalse(ok)
+            self.assertEqual(rc, 1)
+            self.assertIn("bad.json", err)
+            ok_good, _, _ = mod.validate_json_files(root, [root / "valid.json"])
+            self.assertTrue(ok_good)
+
+            if mod.tomllib is not None:
+                (root / "bad.toml").write_text("key = [unclosed", encoding="utf-8")
+                ok_t, _, err_t = mod.validate_toml_files(root, [root / "bad.toml"])
+                self.assertFalse(ok_t)
+                self.assertIn("bad.toml", err_t)
+                ok_t_good, _, _ = mod.validate_toml_files(root, [root / "config.toml"])
+                self.assertTrue(ok_t_good)
+
+    def test_cluster_triage_summarizers(self) -> None:
+        mod = _load_module("cluster_triage", self.CLUSTER_TRIAGE)
+        pods = {
+            "items": [
+                {
+                    "metadata": {"namespace": "app", "name": "healthy"},
+                    "status": {"phase": "Running", "containerStatuses": [{"name": "c", "ready": True, "restartCount": 0}]},
+                },
+                {
+                    "metadata": {"namespace": "app", "name": "crashing"},
+                    "status": {
+                        "phase": "Running",
+                        "containerStatuses": [
+                            {"name": "web", "ready": False, "restartCount": 5, "state": {"waiting": {"reason": "CrashLoopBackOff"}}}
+                        ],
+                    },
+                },
+            ]
+        }
+        pod_issues = mod.summarize_unhealthy_pods(pods)
+        self.assertEqual(len(pod_issues), 1)
+        self.assertIn("app/crashing", pod_issues[0])
+        self.assertIn("CrashLoopBackOff", pod_issues[0])
+
+        apps = [
+            {"metadata": {"name": "ok-app"}, "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}},
+            {"metadata": {"name": "drift-app"}, "status": {"sync": {"status": "OutOfSync"}, "health": {"status": "Degraded"}}},
+        ]
+        total, app_issues = mod.summarize_argocd_apps(apps)
+        self.assertEqual(total, 2)
+        self.assertEqual(len(app_issues), 1)
+        self.assertIn("drift-app", app_issues[0])
+
+    def test_docker_triage_classifier(self) -> None:
+        mod = _load_module("docker_triage", self.DOCKER_TRIAGE)
+        raw = "\n".join([
+            json.dumps({"Names": "web", "State": "running", "Status": "Up 2 hours (healthy)"}),
+            json.dumps({"Names": "worker", "State": "running", "Status": "Up 5 minutes (unhealthy)"}),
+            json.dumps({"Names": "db", "State": "exited", "Status": "Exited (1) 2 minutes ago"}),
+        ])
+        containers = mod.parse_ps_lines(raw)
+        healthy, flagged = mod.classify_containers(containers)
+        self.assertEqual([c["Names"] for c in healthy], ["web"])
+        self.assertEqual([c["Names"] for c in flagged], ["worker", "db"])
 
 
 if __name__ == "__main__":

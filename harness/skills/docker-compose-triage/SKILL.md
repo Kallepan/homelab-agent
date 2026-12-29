@@ -12,7 +12,14 @@ Direct Docker socket access is restricted to read-only inspection. Never run `do
 
 ## Read-Only Inspection
 
-1. **List containers and health states**
+1. **Host snapshot (preferred first step)**
+   Run [docker-triage.py](./scripts/docker-triage.py) for a single compact read-only snapshot (container health, resource stats, and state/logs for flagged containers—never prints `.Config.Env`):
+   ```bash
+   ./scripts/docker-triage.py
+   ```
+   Optional flags: `--tail <N>`, `--container <name>`.
+
+2. **List containers and health states**
    ```bash
    docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}\t{{.Ports}}'
    docker stats --no-stream

@@ -12,7 +12,14 @@ All live cluster, node, and ArgoCD operations are strictly read-only. Never run 
 
 ## Read-Only Live Diagnostics
 
-1. **Cluster & workload overview (`kubectl`)**
+1. **Cluster snapshot (preferred first step)**
+   Run [cluster-triage.py](./scripts/cluster-triage.py) for a single compact read-only snapshot across Kubernetes, ArgoCD, and Talos:
+   ```bash
+   ./scripts/cluster-triage.py
+   ```
+   Optional flags: `-n <ns>`, `--events <N>`, `--skip-argocd`, `--skip-talos`.
+
+2. **Targeted drill-down (`kubectl`, `argocd`, `talosctl`)**
    ```bash
    kubectl config current-context
    kubectl get nodes -o wide
@@ -27,7 +34,7 @@ All live cluster, node, and ArgoCD operations are strictly read-only. Never run 
    kubectl -n <ns> top pod <pod>
    ```
 
-2. **ArgoCD drift and sync state (`argocd`)**
+3. **ArgoCD drift and sync state (`argocd`)**
    ```bash
    argocd app list
    argocd app get <app>
@@ -35,7 +42,7 @@ All live cluster, node, and ArgoCD operations are strictly read-only. Never run 
    argocd app manifests <app>
    ```
 
-3. **Talos node health (`talosctl`)**
+4. **Talos node health (`talosctl`)**
    ```bash
    talosctl health
    talosctl services -n <node-ip>
@@ -47,8 +54,9 @@ All live cluster, node, and ArgoCD operations are strictly read-only. Never run 
 ## Local Manifest Validation (Before MR)
 
 Run these read-only checks against edited files in `/workspace`:
-- **Kustomize**: `kubectl kustomize <path/to/overlay> > /dev/null`
-- **Helm**: `helm lint <path/to/chart>` and `helm template <release> <path/to/chart> -f <values.yaml> > /dev/null`
+- **Kustomize**: `kubectl kustomize <path/to/overlay> | kubeconform -strict -ignore-missing-schemas -summary`
+- **Helm**: `helm lint <path/to/chart>` and `helm template <release> <path/to/chart> -f <values.yaml> | kubeconform -strict -ignore-missing-schemas -summary`
+- **Standalone manifests**: `kubeconform -strict -ignore-missing-schemas -summary <file.yaml>`
 - **Server diff (optional, read-only)**: `kubectl diff -k <path/to/overlay>`
 
 Once validated, commit on a feature branch and open a GitLab MR using the `gitops-mr` skill.

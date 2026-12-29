@@ -43,11 +43,13 @@ RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
 RUN mkdir -p /workspace /root/.gemini/antigravity-cli /etc/mise /etc/homelab-agent/plugin
 
 COPY mise.toml /etc/mise/config.toml
+COPY settings.defaults.json /etc/homelab-agent/settings.defaults.json
 COPY harness/ /etc/homelab-agent/plugin/
+COPY merge-settings.py /usr/local/bin/merge-settings.py
 COPY git-credential-env /usr/local/bin/git-credential-env
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY start-agent.sh /usr/local/bin/start-agent.sh
-RUN chmod +x /usr/local/bin/git-credential-env /usr/local/bin/entrypoint.sh /usr/local/bin/start-agent.sh \
+RUN chmod +x /usr/local/bin/merge-settings.py /usr/local/bin/git-credential-env /usr/local/bin/entrypoint.sh /usr/local/bin/start-agent.sh \
     && find /etc/homelab-agent/plugin -type f \( -name '*.sh' -o -name '*.py' \) -exec chmod +x {} +
 
 # Configure bash environment to activate mise

@@ -24,13 +24,9 @@ if [[ -d /config/certs ]]; then
     fi
 fi
 
-# Seed default settings only on first run so user customizations persist
-if [[ ! -f "${SETTINGS_FILE}" ]]; then
-    cat > "${SETTINGS_FILE}" <<'EOF'
-{
-  "agentMode": "auto"
-}
-EOF
+# Seed or non-destructively merge default settings while preserving user customizations
+if [[ -f /etc/homelab-agent/settings.defaults.json ]]; then
+    /usr/local/bin/merge-settings.py /etc/homelab-agent/settings.defaults.json "${SETTINGS_FILE}"
 fi
 
 # Configure dedicated SSH directory staged from /config/ssh (read-only mount)

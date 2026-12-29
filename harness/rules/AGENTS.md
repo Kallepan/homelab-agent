@@ -22,7 +22,7 @@ You are operating inside the headless `homelab-agent` container managing a homel
   - `grafana` — Read-only (`--disable-write`) access to Prometheus (PromQL), Loki (LogQL), dashboards, and alert rules.
   - `gitlab` — GitLab MRs, branches, pipelines, commits, and issues (alongside `glab` CLI).
   - `github` — Official `github/github-mcp-server` for GitHub repositories, PRs, and issues (alongside `gh` CLI).
-- **Preinstalled DevOps CLIs** (via `mise`): `kubectl`, `helm`, `talosctl`, `argocd`, `terraform`, `tofu` (OpenTofu), `tflint`, `ansible`, `sops`, `age`, `yq`, `jq`, `glab`, `gh`, `just`, `docker`, `docker compose`.
+- **Preinstalled DevOps CLIs** (via `mise`): `kubectl`, `kubeconform`, `helm`, `talosctl`, `argocd`, `terraform`, `tofu` (OpenTofu), `tflint`, `ansible`, `sops`, `age`, `yq`, `jq`, `glab`, `gh`, `just`, `shellcheck`, `hadolint`, `actionlint`, `gitleaks`, `ruff`, `docker`, `docker compose`.
 
 ## 3. Secrets Discipline
 

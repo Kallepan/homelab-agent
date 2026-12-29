@@ -29,12 +29,11 @@ All infrastructure and repository changes must flow through a feature branch and
    Keep edits strictly focused on the requested task and aligned with existing repo conventions.
 
 4. **Run local validation and fix failures**
-   Run the repo's own check targets first (e.g., `just check`, test suites, linters), plus stack-specific checks as applicable:
-   - Compose: `docker compose -f <compose-file> config > /dev/null`
-   - Kustomize / Helm: `kubectl kustomize <dir> > /dev/null` or `helm lint <chart> && helm template <rel> <chart> > /dev/null`
-   - Terraform / OpenTofu: `tofu fmt -check -recursive`, `tofu validate`, `tflint`, `tofu plan`
-   - Ansible: `yamllint .`, `ansible-lint`, `ansible-playbook --syntax-check <playbook>` (and `--check --diff` when applicable)
-   Re-run checks after fixing any failures until everything passes.
+   Prefer the auto-detecting single-command validator [repo-validate.py](./scripts/repo-validate.py):
+   ```bash
+   ./scripts/repo-validate.py "$WORKTREE_DIR"
+   ```
+   It automatically runs applicable read-only checks (`gitleaks dir --redact`, `just check`, JSON/TOML syntax, `bash -n`, `shellcheck`, `hadolint`, `actionlint`, `ruff`, `pytest`/`unittest`, `go vet`/`go test`, `yamllint`, `ansible-lint`, `ansible-playbook --syntax-check`, `helm lint`/`template` + `kubeconform`, `kubectl kustomize` + `kubeconform`, standalone `kubeconform` with Datree CRDs-catalog schemas skipping SOPS files, `tofu`/`terraform fmt -check`, `tflint`, `tofu`/`terraform validate`, and `docker compose config --quiet`). Pass `--tf-init` to initialize uninitialized Terraform/OpenTofu directories with `-backend=false` before `validate`, or `--no-crd-schemas` to skip remote CRD schema lookups. Run additional stack-specific checks (such as `tofu plan` or `ansible-playbook --check --diff`) when needed, and fix any failures before committing.
 
 5. **Audit staged diff for scope and secrets**
    ```bash

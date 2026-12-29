@@ -37,7 +37,7 @@ On first startup, the container syncs `mise` tools and waits for authentication.
 
 Credentials, `settings.json`, conversation history, and interactively added MCP servers are persisted in the `agy_data` Docker volume (`/root/.gemini`).
 
-> **Default settings**: On first boot, `entrypoint.sh` creates `/root/.gemini/antigravity-cli/settings.json` with `{"agentMode": "auto"}` if it does not already exist. Existing files are never overwritten.
+> **Default settings**: On every boot, `entrypoint.sh` runs `merge-settings.py` to seed [settings.defaults.json](settings.defaults.json) into `/root/.gemini/antigravity-cli/settings.json` (or non-destructively merge missing defaults and `permissions.allow`/`deny` entries—including read access to `/etc/homelab-agent/plugin/` for bundled skills—without overwriting your existing choices).
 
 ## Attaching to `agy`
 
@@ -64,10 +64,10 @@ The container ships a native Antigravity plugin (`homelab-harness`) implementing
 
 - **Rules** ([harness/rules/AGENTS.md](harness/rules/AGENTS.md)): Global operating doctrine, credential map, SOPS/age secret discipline, and triage → validate → MR workflow.
 - **Skills** (`harness/skills/`):
-  - `gitops-mr` — end-to-end dual-forge GitHub PR & GitLab MR workflow using isolated git worktrees ([prepare-repo.sh](harness/skills/gitops-mr/scripts/prepare-repo.sh)), local validation, secret audit, CI check, and PR/MR link reporting without auto-merging
+  - `gitops-mr` — end-to-end dual-forge GitHub PR & GitLab MR workflow using isolated git worktrees ([prepare-repo.sh](harness/skills/gitops-mr/scripts/prepare-repo.sh)), auto-detected validation ([repo-validate.py](harness/skills/gitops-mr/scripts/repo-validate.py)), secret audit, CI check, and PR/MR link reporting without auto-merging
   - `observability-triage` — read-only Prometheus (PromQL) & Loki (LogQL) investigations via the `grafana` MCP server
-  - `k8s-talos-argocd` — read-only `kubectl`, `talosctl`, and `argocd` diagnostics plus Kustomize/Helm validation
-  - `docker-compose-triage` — read-only container/stack inspection and Compose YAML validation
+  - `k8s-talos-argocd` — read-only `kubectl`, `talosctl`, and `argocd` diagnostics ([cluster-triage.py](harness/skills/k8s-talos-argocd/scripts/cluster-triage.py)) plus Kustomize/Helm validation
+  - `docker-compose-triage` — read-only container/stack inspection ([docker-triage.py](harness/skills/docker-compose-triage/scripts/docker-triage.py)) and Compose YAML validation
   - `iac-terraform-ansible` — read-only `terraform`/`tofu` planning and Ansible `--syntax-check`/`--check` dry runs
   - `sops-secrets` — safe inspection, encryption, and verification of SOPS + `age` secrets
 - **Lifecycle Hooks** ([harness/hooks.json](harness/hooks.json)):
@@ -102,7 +102,7 @@ You can still add extra MCP servers interactively using `agy mcp add` or `/mcp` 
 
 ### Binaries via `mise`
 The baseline [mise.toml](mise.toml) installs:
-`gh`, `glab`, `node` (`npx`), `uv` (`uvx`), `yq`, `kubectl`, `helm`, `terraform`, `k9s`, `sops`, `age`, `tflint`, `opentofu`, `talosctl`, `jq`, `argocd`, `ansible`, `just`.
+`gh`, `glab`, `node` (`npx`), `uv` (`uvx`), `yq`, `kubectl`, `kubeconform`, `helm`, `terraform`, `k9s`, `sops`, `age`, `tflint`, `opentofu`, `talosctl`, `jq`, `argocd`, `ansible`, `just`, `shellcheck`, `hadolint`, `actionlint`, `gitleaks`, `ruff`.
 
 - Installed binaries persist in `mise_data` (`/root/.local/share/mise`), so subsequent boots and rebuilds are fast.
 - Add or pin extra tools anytime with `mise use -g <tool>` (persisted in `agent_config` at `/root/.config/mise/config.toml`).
