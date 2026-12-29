@@ -13,6 +13,14 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITLAB_TOKEN: ${GITLAB_TOKEN:-}
       GITLAB_HOST: ${GITLAB_HOST:-gitlab.com}
+      GITLAB_API_URL: ${GITLAB_API_URL:-}
+      GITLAB_ALLOWED_PROJECT_IDS: ${GITLAB_ALLOWED_PROJECT_IDS:-}
+      ARGOCD_SERVER: ${ARGOCD_SERVER:-}
+      ARGOCD_AUTH_TOKEN: ${ARGOCD_AUTH_TOKEN:-}
+      GRAFANA_URL: ${GRAFANA_URL:-}
+      GRAFANA_SERVICE_ACCOUNT_TOKEN: ${GRAFANA_SERVICE_ACCOUNT_TOKEN:-}
+      GRAFANA_ORG_ID: ${GRAFANA_ORG_ID:-}
+      GRAFANA_TLS_SKIP_VERIFY: ${GRAFANA_TLS_SKIP_VERIFY:-}
     volumes:
       # Persists Google AI Pro login, settings.json, conversations, and interactively added MCPs
       - agy_data:/root/.gemini
@@ -24,8 +32,15 @@ services:
       - ${HOMELAB_CONFIGS_PATH:-./workspace}:/workspace
       # Dedicated agent SSH folder (copied into /root/.ssh with strict permissions; do not mount host ~/.ssh)
       - ${AGENT_SSH_PATH:-./ssh}:/config/ssh:ro
+      # Read-only Kubernetes and Talos credential folders (staged with 700/600 perms on boot)
+      - ${AGENT_KUBE_PATH:-./kube}:/config/kube:ro
+      - ${AGENT_TALOS_PATH:-./talos}:/config/talos:ro
+      # Optional custom CA certificates (imported into system trust store on boot)
+      - ${AGENT_CERTS_PATH:-./certs}:/config/certs:ro
       # Host Docker socket (for rootless Docker, set DOCKER_SOCK_PATH=/run/user/<uid>/docker.sock)
       - ${DOCKER_SOCK_PATH:-/var/run/docker.sock}:/var/run/docker.sock
+      # Optional live-dev mount to iterate on harness/ without rebuilding the image:
+      # - ./harness:/etc/homelab-agent/plugin:ro
 
 volumes:
   agy_data:

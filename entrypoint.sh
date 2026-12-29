@@ -6,6 +6,24 @@ SETTINGS_FILE="${CONFIG_DIR}/settings.json"
 
 mkdir -p "${CONFIG_DIR}"
 
+# Import custom CA certificates mounted read-only at /config/certs into the system trust store
+if [[ -d /config/certs ]]; then
+    shopt -s nullglob
+    CA_UPDATED=0
+    for src in /config/certs/*.crt /config/certs/*.pem; do
+        [[ -f "${src}" ]] || continue
+        base="$(basename "${src}")"
+        dest_name="${base%.*}.crt"
+        cp -f "${src}" "/usr/local/share/ca-certificates/${dest_name}"
+        chmod 644 "/usr/local/share/ca-certificates/${dest_name}"
+        CA_UPDATED=1
+    done
+    shopt -u nullglob
+    if [[ "${CA_UPDATED}" -eq 1 ]]; then
+        update-ca-certificates >/dev/null 2>&1 || update-ca-certificates
+    fi
+fi
+
 # Seed default settings only on first run so user customizations persist
 if [[ ! -f "${SETTINGS_FILE}" ]]; then
     cat > "${SETTINGS_FILE}" <<'EOF'
@@ -42,6 +60,66 @@ if [[ -d /config/ssh ]]; then
         fi
     done
     shopt -u nullglob
+fi
+
+# Stage read-only credential directories into strict-permission destinations
+stage_readonly_dir() {
+    local src_dir="$1"
+    local dest_dir="$2"
+    local file_mode="${3:-600}"
+
+    mkdir -p "${dest_dir}"
+    chmod 700 "${dest_dir}"
+    if [[ -d "${src_dir}" ]]; then
+        shopt -s nullglob
+        for src in "${src_dir}"/*; do
+            [[ -f "${src}" ]] || continue
+            local name
+            name="$(basename "${src}")"
+            cp -f "${src}" "${dest_dir}/${name}"
+            chmod "${file_mode}" "${dest_dir}/${name}"
+        done
+        shopt -u nullglob
+    fi
+}
+
+stage_readonly_dir /config/kube /root/.kube 600
+stage_readonly_dir /config/talos /root/.talos 600
+
+# Stage bundled homelab-harness plugin into persistent agy_data without overwriting user state
+PLUGIN_SRC="/etc/homelab-agent/plugin"
+PLUGIN_DEST="${HOME}/.gemini/config/plugins/homelab-harness"
+if [[ -d "${PLUGIN_SRC}" ]]; then
+    mkdir -p "${PLUGIN_DEST}"
+    for item in plugin.json rules skills hooks.json hooks bin; do
+        if [[ -e "${PLUGIN_SRC}/${item}" ]]; then
+            ln -sfn "${PLUGIN_SRC}/${item}" "${PLUGIN_DEST}/${item}"
+        fi
+    done
+
+    # Generate zero-secret mcp_config.json based on configured environment variables
+    python3 - "${PLUGIN_DEST}/mcp_config.json" <<'PY'
+import json
+import os
+import sys
+
+out_path = sys.argv[1]
+servers = {}
+
+if os.environ.get("GRAFANA_URL") and os.environ.get("GRAFANA_SERVICE_ACCOUNT_TOKEN"):
+    servers["grafana"] = {
+        "command": "/etc/homelab-agent/plugin/bin/mcp-grafana.sh",
+    }
+
+if os.environ.get("GITLAB_TOKEN") or os.environ.get("GITLAB_PERSONAL_ACCESS_TOKEN"):
+    servers["gitlab"] = {
+        "command": "/etc/homelab-agent/plugin/bin/mcp-gitlab.sh",
+    }
+
+with open(out_path, "w", encoding="utf-8") as fh:
+    json.dump({"mcpServers": servers}, fh, indent=2)
+    fh.write("\n")
+PY
 fi
 
 # Configure Git identity and env-backed credential helper (tokens stay in env only)

@@ -36,13 +36,15 @@ COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/
 RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
 
 # Container runs as UID 0, which maps to the unprivileged host user on rootless Docker
-RUN mkdir -p /workspace /root/.gemini/antigravity-cli /etc/mise
+RUN mkdir -p /workspace /root/.gemini/antigravity-cli /etc/mise /etc/homelab-agent/plugin
 
 COPY mise.toml /etc/mise/config.toml
+COPY harness/ /etc/homelab-agent/plugin/
 COPY git-credential-env /usr/local/bin/git-credential-env
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY start-agent.sh /usr/local/bin/start-agent.sh
-RUN chmod +x /usr/local/bin/git-credential-env /usr/local/bin/entrypoint.sh /usr/local/bin/start-agent.sh
+RUN chmod +x /usr/local/bin/git-credential-env /usr/local/bin/entrypoint.sh /usr/local/bin/start-agent.sh \
+    /etc/homelab-agent/plugin/hooks/*.py /etc/homelab-agent/plugin/bin/*.sh
 
 # Configure bash environment to activate mise
 RUN printf '\n%s\n' 'eval "$(mise activate bash)"' >> /root/.bashrc
@@ -53,6 +55,10 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash
 ENV PATH="/root/.local/share/mise/shims:/root/.local/bin:${PATH}"
 ENV TERM="xterm-256color"
 ENV MISE_YES=1
+ENV SSL_CERT_FILE="/etc/ssl/certs/ca-certificates.crt"
+ENV REQUESTS_CA_BUNDLE="/etc/ssl/certs/ca-certificates.crt"
+ENV NODE_EXTRA_CA_CERTS="/etc/ssl/certs/ca-certificates.crt"
+ENV UV_NATIVE_TLS="true"
 
 RUN agy --version && mise --version && docker --version && docker compose version
 

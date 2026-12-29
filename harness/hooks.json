@@ -1,0 +1,30 @@
+{
+  "gitops-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/guard_gitops.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "secrets-write-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/guard_secrets_write.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

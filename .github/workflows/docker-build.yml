@@ -33,7 +33,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate shell script syntax
-        run: bash -n entrypoint.sh start-agent.sh git-credential-env
+        run: bash -n entrypoint.sh start-agent.sh git-credential-env harness/bin/*.sh
+
+      - name: Validate harness plugin, skills, and hooks
+        run: python3 -m unittest discover -s tests -v
 
       - name: Validate Docker Compose configuration
         run: docker compose --env-file .env.example config > /dev/null
