@@ -1,6 +1,7 @@
 .git
 .github
 .gitignore
+.DS_Store
 .env
 .env.*
 docker-compose.yml
@@ -11,4 +12,5 @@ kube
 talos
 certs
 tests
+tmp
 workspace

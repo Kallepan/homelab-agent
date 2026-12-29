@@ -403,9 +403,9 @@ class TestPrepareRepoScript(unittest.TestCase):
             for origin_url, expected_forge, extra_env in (
                 ("https://github.com/example/demo.git", "github", {}),
                 (
-                    "https://gitlab.svc.home.arpa/group/demo.git",
+                    "https://gitlab.example.internal/group/demo.git",
                     "gitlab",
-                    {"GITLAB_HOST": "gitlab.svc.home.arpa"},
+                    {"GITLAB_HOST": "gitlab.example.internal"},
                 ),
             ):
                 subprocess.run(

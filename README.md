@@ -23,7 +23,7 @@ Runs Google Antigravity CLI (`agy server`) persistently inside a headless Docker
    docker compose up -d --build
    ```
 
-3. Attach to `agy server` over SSH (see [Connecting (Desktop SSH & Termux)](#connecting-desktop-ssh--termux) below).
+3. Attach to `agy server` (see [Attaching to `agy`](#attaching-to-agy) below).
 
 ## First-Time Google AI Pro Login
 
@@ -39,42 +39,28 @@ Credentials, `settings.json`, conversation history, and interactively added MCP 
 
 > **Default settings**: On first boot, `entrypoint.sh` creates `/root/.gemini/antigravity-cli/settings.json` with `{"agentMode": "auto"}` if it does not already exist. Existing files are never overwritten.
 
-## Connecting (Desktop SSH & Termux)
+## Attaching to `agy`
 
-Connect over SSH and attach directly to `agy server`:
+Attach directly to the persistent `agy server` on the Docker host:
 
-1. **On Termux, install OpenSSH and set up key-based login** (skip `pkg install` on desktop):
-   ```bash
-   pkg update && pkg install openssh
-   ssh-keygen -t ed25519
-   ssh-copy-id ubuntu@<docker-host>
-   ```
+```bash
+docker exec -it homelab-agent /usr/local/bin/start-agent.sh
+```
 
-2. **Attach directly to `agy server`** (SSH as `ubuntu`, targeting rootless Docker under `service`):
-   ```bash
-   ssh -t ubuntu@<docker-host> 'sudo -Hu service bash -lc "export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; exec docker exec -it homelab-agent /usr/local/bin/start-agent.sh"'
-   ```
-   > **Note**: `ubuntu` needs `sudo` access to run commands as `service` (you will be prompted for your `sudo` password unless configured with `NOPASSWD`).
+Or remotely over SSH:
 
-3. **Add a shortcut function** in `~/.bashrc` (Termux or desktop):
-   ```bash
-   agy() {
-     ssh -t ubuntu@<docker-host> 'sudo -Hu service bash -lc "export DOCKER_HOST=unix:///run/user/\$(id -u)/docker.sock; exec docker exec -it homelab-agent /usr/local/bin/start-agent.sh"'
-   }
-   ```
-   Then run `source ~/.bashrc` and reconnect anytime with just `agy`.
+```bash
+ssh -t <user>@<host> 'docker exec -it homelab-agent /usr/local/bin/start-agent.sh'
+```
 
-4. **Quick Termux tips**:
-   - Use the extra-keys row above the keyboard for `CTRL`, `ESC`, and `TAB`.
-   - Pinch to zoom to adjust font size comfortably.
-   - Because there is no nested multiplexer, Termux's native text selection and copy/paste work directly with `agy`.
-   - Run `/detach` to disconnect cleanly while active turns, subagents, and `/schedule` tasks keep running on `agy server` (closing SSH/Termux also leaves the server running).
-   - Connect over your LAN or VPN (WireGuard/Tailscale) when away from home.
+- For rootless Docker, ensure `DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock` is set for the target user.
+- Because there is no nested terminal multiplexer, native scrolling, text selection, and copy/paste work directly on desktop and mobile SSH clients (e.g., Termux).
+- Run `/detach` to disconnect cleanly while active turns, subagents, and `/schedule` tasks keep running on `agy server` (closing the terminal also leaves the server running).
 
 ## Configuration
 
 ### Bundled Harness Plugin (`harness/`)
-The container ships a native Antigravity plugin (`homelab-harness`) implementing **strict GitOps** (live infrastructure is read-only; all changes go through GitLab Merge Requests):
+The container ships a native Antigravity plugin (`homelab-harness`) implementing **strict GitOps** (live infrastructure is read-only; all changes go through GitHub Pull Requests or GitLab Merge Requests):
 
 - **Rules** ([harness/rules/AGENTS.md](harness/rules/AGENTS.md)): Global operating doctrine, credential map, SOPS/age secret discipline, and triage → validate → MR workflow.
 - **Skills** (`harness/skills/`):
@@ -96,7 +82,7 @@ Place dedicated, least-privilege credentials in the folders referenced by `.env`
 - `AGENT_KUBE_PATH` (default `./kube`) → `/config/kube` → `/root/.kube`
 - `AGENT_TALOS_PATH` (default `./talos`) → `/config/talos` → `/root/.talos`
 - `AGENT_CERTS_PATH` (default `./certs`) → `/config/certs` — optional internal CA certificates (`*.crt` / `*.pem`) imported via `update-ca-certificates` on startup and trusted across `git`, `glab`, `curl`, `uvx`, `node`/`npx`, and Go CLIs (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`, `UV_NATIVE_TLS=true`).
-- `ARGOCD_SERVER` / `ARGOCD_AUTH_TOKEN` — optional default ArgoCD server hostname (without `https://`, e.g., `argocd.svc.home.arpa`) and read-only API token.
+- `ARGOCD_SERVER` / `ARGOCD_AUTH_TOKEN` — optional default ArgoCD server hostname (without `https://`, e.g., `argocd.example.internal`) and read-only API token.
 
 ### Git Identity & HTTPS Credentials
 Set these optional variables in `.env`:
@@ -137,14 +123,8 @@ The baseline [mise.toml](mise.toml) installs:
 
 The workflow at [docker-build.yml](.github/workflows/docker-build.yml) validates the shell scripts, runs the harness validation suite (`python3 -m unittest discover -s tests -v`), validates `docker-compose.yml`, then builds a `linux/amd64` image and publishes it to GitHub Container Registry (`ghcr.io/<owner>/<repo>`) using the built-in `GITHUB_TOKEN` (no extra secrets required).
 
-To run the harness checks locally:
-```bash
-bash -n entrypoint.sh start-agent.sh git-credential-env harness/bin/*.sh
-python3 -m unittest discover -s tests -v
-```
-
 ### Local Build & Publish (`justfile`)
-To build and push `ghcr.io/kallepan/homelab-agent` (`linux/amd64`) locally without using GitHub Actions minutes:
+To validate, build, and push `ghcr.io/<owner>/<repo>` (`linux/amd64`) locally without using GitHub Actions minutes:
 
 ```bash
 just validate        # Run shell checks, unit tests, and compose validation
@@ -175,5 +155,5 @@ Override defaults via environment variables if needed: `AGENT_IMAGE_REPO`, `PLAT
 ## Security Notes
 
 - **Zero exposed ports**: The container does not expose any HTTP or SSH ports. Access goes exclusively through your host's SSH server (over LAN or VPN such as WireGuard/Tailscale) or optional Antigravity Remote Control.
-- **Socket blast radius**: Direct Docker socket access grants full control over everything managed by that Docker daemon (including restarting/removing containers, reading sibling containers' env vars, and exec'ing into them). On rootless Docker, this is bounded to the unprivileged host user rather than host `root`, which significantly reduces host-escape risk.
+- **Socket blast radius**: Direct Docker socket access grants full control over everything managed by that Docker daemon (including restarting/removing containers, reading sibling containers' env vars, and exec'ing into them). `guard_gitops.py` enforces read-only CLI usage at the agent layer, and running rootless Docker bounds socket access to an unprivileged host user rather than host `root`.
 - **Dedicated SSH keys**: Always keep `AGENT_SSH_PATH` pointed at a dedicated folder with scoped deploy keys rather than your personal host `~/.ssh`.
