@@ -444,18 +444,81 @@ class TestPrepareRepoScript(unittest.TestCase):
 class TestDefaultSettings(unittest.TestCase):
     DEFAULTS_PATH = REPO_ROOT / "settings.defaults.json"
     MERGE_SCRIPT = REPO_ROOT / "merge-settings.py"
+    PERMISSION_RULE_RE = re.compile(
+        r"^(command|read_file|write_file|read_url|execute_url|mcp|unsandboxed)\(.*\)$"
+    )
 
     def test_defaults_json_contents(self) -> None:
         self.assertTrue(self.DEFAULTS_PATH.is_file(), "settings.defaults.json missing")
         data = json.loads(self.DEFAULTS_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(data.get("agentMode"), "auto")
+        self.assertEqual(data.get("$schema"), "https://antigravity.google/schemas/v1/settings.json")
+        self.assertEqual(data.get("agentMode"), "accept-edits")
+        self.assertEqual(data.get("sharedServer"), "auto-start")
+        self.assertEqual(data.get("usageIndicators"), ["context", "quota", "reset"])
+        self.assertNotIn("statusLine", data)
         self.assertIn("/workspace", data.get("trustedWorkspaces", []))
 
-        allow = data.get("permissions", {}).get("allow", [])
-        deny = data.get("permissions", {}).get("deny", [])
+        perms = data.get("permissions", {})
+        allow = perms.get("allow", [])
+        ask = perms.get("ask", [])
+        deny = perms.get("deny", [])
+
+        for bucket, rules in (("allow", allow), ("ask", ask), ("deny", deny)):
+            for rule in rules:
+                self.assertRegex(
+                    rule,
+                    self.PERMISSION_RULE_RE,
+                    f"Invalid permission rule in {bucket}: {rule}",
+                )
+
+        # Verify command(regex:...) rules compile and match expected read-only vs mutating commands
+        regex_rules = []
+        for rule in allow:
+            if rule.startswith("command(regex:") and rule.endswith(")"):
+                pattern = rule[len("command(regex:"):-1]
+                regex_rules.append(re.compile(pattern))
+        self.assertGreaterEqual(len(regex_rules), 8, "Expected regex command allow rules")
+
+        should_match = [
+            "kubectl -n prod get pods",
+            "docker compose -f docker-compose.yml config --quiet",
+            "tofu -chdir=infra plan -no-color",
+            "tofu init -backend=false",
+            "helm -n prod list",
+            "argocd --server argocd.local app diff myapp",
+            "talosctl -n 10.0.0.1 health",
+            "ansible-playbook -i inv --check site.yml",
+            "ansible all -i inv -m ping",
+        ]
+        for cmd in should_match:
+            with self.subTest(should_match=cmd):
+                self.assertTrue(
+                    any(rx.search(cmd) for rx in regex_rules),
+                    f"Expected a regex allow rule to match: {cmd}",
+                )
+
+        should_not_match = [
+            "kubectl -n prod delete pod foo",
+            "docker compose -f docker-compose.yml up -d",
+            "tofu -chdir=infra apply",
+            "helm upgrade app ./chart",
+            "argocd app sync myapp",
+            "talosctl apply-config -f cp.yaml",
+            "ansible-playbook -i inv site.yml",
+            "ansible all -m shell -a reboot",
+        ]
+        for cmd in should_not_match:
+            with self.subTest(should_not_match=cmd):
+                self.assertFalse(
+                    any(rx.search(cmd) for rx in regex_rules),
+                    f"Expected no regex allow rule to match: {cmd}",
+                )
+
         self.assertIn("read_file(/etc/homelab-agent/plugin/)", allow)
         self.assertIn("read_file(/root/.gemini/config/plugins/homelab-harness/)", allow)
-        self.assertIn("mcp(homelab-harness_github/create_pull_request)", allow)
+        self.assertIn("mcp(homelab-harness_grafana/*)", allow)
+        self.assertIn("mcp(homelab-harness_github/*)", allow)
+        self.assertIn("mcp(homelab-harness_gitlab/*)", allow)
         for required_script in (
             "command(/etc/homelab-agent/plugin/skills/gitops-mr/scripts/repo-validate.py)",
             "command(/etc/homelab-agent/plugin/skills/k8s-talos-argocd/scripts/cluster-triage.py)",
@@ -467,11 +530,22 @@ class TestDefaultSettings(unittest.TestCase):
             "write_file(/root/.gemini/)",
             "read_file(/root/.ssh/)",
             "read_file(/root/.kube/)",
+            "read_file(/root/.config/gh)",
+            "read_file(/root/.config/glab-cli)",
+            "command(gh pr merge)",
+            "command(glab mr merge)",
+            "mcp(homelab-harness_github/merge_pull_request)",
+            "mcp(homelab-harness_github/delete_repository)",
+            "mcp(homelab-harness_github/push_files)",
+            "mcp(homelab-harness_github/create_or_update_file)",
+            "mcp(homelab-harness_github/delete_file)",
         ):
             self.assertIn(required_deny, deny)
 
     def test_merge_settings_seeds_merges_and_preserves_malformed(self) -> None:
         self.assertTrue(self.MERGE_SCRIPT.stat().st_mode & stat.S_IXUSR, "merge-settings.py not executable")
+        mod = _load_module("merge_settings", self.MERGE_SCRIPT)
+
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / "settings.json"
 
@@ -485,11 +559,13 @@ class TestDefaultSettings(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             seeded = json.loads(target.read_text(encoding="utf-8"))
             self.assertEqual(seeded["model"], "Orchestrator (Neon)")
+            self.assertNotIn("statusLine", seeded)
 
-            # 2) Preserve user overrides while union-merging lists without duplicates
+            # 2) Preserve user overrides while union-merging lists without duplicates and dropping empty statusLine
             user_cfg = {
                 "colorScheme": "light",
                 "model": "custom-model",
+                "statusLine": {"type": "", "command": "", "enabled": True},
                 "permissions": {
                     "allow": ["command(ls)", "mcp(github/list_commits)"],
                 },
@@ -506,6 +582,7 @@ class TestDefaultSettings(unittest.TestCase):
             merged = json.loads(target.read_text(encoding="utf-8"))
             self.assertEqual(merged["colorScheme"], "light")
             self.assertEqual(merged["model"], "custom-model")
+            self.assertNotIn("statusLine", merged)
             self.assertEqual(merged["permissions"]["allow"].count("command(ls)"), 1)
             self.assertIn("mcp(github/list_commits)", merged["permissions"]["allow"])
             self.assertIn("read_file(/etc/homelab-agent/plugin/)", merged["permissions"]["allow"])
@@ -513,7 +590,21 @@ class TestDefaultSettings(unittest.TestCase):
             self.assertEqual(merged["trustedWorkspaces"].count("/workspace"), 1)
             self.assertIn("/workspace/extra", merged["trustedWorkspaces"])
 
-            # 3) Leave malformed JSON untouched (exit 0)
+            # 3) Preserve valid custom statusLine and union-merge permissions.ask without duplicates
+            custom_status = {"type": "command", "command": "~/.gemini/statusline.sh", "enabled": True}
+            merged_custom = mod.merge_settings(
+                {"permissions": {"ask": ["command(git push)", "command(terraform plan)"]}},
+                {
+                    "statusLine": custom_status,
+                    "permissions": {"ask": ["command(git push)", "mcp(sql/mutate)"]},
+                },
+            )
+            self.assertEqual(merged_custom["statusLine"], custom_status)
+            self.assertEqual(merged_custom["permissions"]["ask"].count("command(git push)"), 1)
+            self.assertIn("command(terraform plan)", merged_custom["permissions"]["ask"])
+            self.assertIn("mcp(sql/mutate)", merged_custom["permissions"]["ask"])
+
+            # 4) Leave malformed JSON untouched (exit 0)
             target.write_text("{not valid json", encoding="utf-8")
             proc = subprocess.run(
                 ["python3", str(self.MERGE_SCRIPT), str(self.DEFAULTS_PATH), str(target)],

@@ -29,7 +29,7 @@ def merge_settings(defaults: dict, target: dict) -> dict:
             existing_perms = result.get("permissions")
             perms = dict(existing_perms) if isinstance(existing_perms, dict) else {}
             for pkey, pval in value.items():
-                if pkey in ("allow", "deny") and isinstance(pval, list):
+                if pkey in ("allow", "ask", "deny") and isinstance(pval, list):
                     existing_list = perms.get(pkey) if isinstance(perms.get(pkey), list) else []
                     perms[pkey] = union_list(existing_list, pval)
                 else:
@@ -40,6 +40,15 @@ def merge_settings(defaults: dict, target: dict) -> dict:
             result["trustedWorkspaces"] = union_list(existing_ws, value)
         else:
             result.setdefault(key, value)
+
+    existing_status_line = result.get("statusLine")
+    if (
+        "statusLine" not in defaults
+        and isinstance(existing_status_line, dict)
+        and existing_status_line.get("type", "") == ""
+        and existing_status_line.get("command", "") == ""
+    ):
+        result.pop("statusLine", None)
 
     return result
 
