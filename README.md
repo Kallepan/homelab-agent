@@ -37,7 +37,7 @@ On first startup, the container syncs `mise` tools and waits for authentication.
 
 Credentials, `settings.json`, conversation history, and interactively added MCP servers are persisted in the `agy_data` Docker volume (`/root/.gemini`).
 
-> **Default settings**: On every boot, `entrypoint.sh` runs `merge-settings.py` to seed [settings.defaults.json](settings.defaults.json) into `/root/.gemini/antigravity-cli/settings.json` (or non-destructively merge missing defaults and `permissions.allow`/`deny` entries—including read access to `/etc/homelab-agent/plugin/` for bundled skills—without overwriting your existing choices).
+> **Default settings**: On every boot, `entrypoint.sh` runs `merge-settings.py` to seed [settings.defaults.json](settings.defaults.json) into `/root/.gemini/antigravity-cli/settings.json` (or non-destructively merge missing defaults and `permissions.allow`/`ask`/`deny` entries—including read access to `/etc/homelab-agent/plugin/` for bundled skills—without overwriting your existing choices).
 
 ## Attaching to `agy`
 

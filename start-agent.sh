@@ -35,9 +35,12 @@ if ! agy server status 2>/dev/null | grep -q '^Status: running$'; then
     agy server start
 fi
 
-# Safely parse AGY_FLAGS into an array (defaults to --mode auto)
-RAW_FLAGS="${AGY_FLAGS:---mode auto}"
-read -r -a AGY_FLAGS_ARR <<< "${RAW_FLAGS}"
+# Safely parse optional AGY_FLAGS into an array (empty defers agentMode to settings.json)
+RAW_FLAGS="${AGY_FLAGS:-}"
+AGY_FLAGS_ARR=()
+if [[ -n "${RAW_FLAGS}" ]]; then
+    read -r -a AGY_FLAGS_ARR <<< "${RAW_FLAGS}"
+fi
 
 # Attach directly to agy server (use /detach to disconnect while tasks keep running)
-exec agy --server "${AGY_FLAGS_ARR[@]}" "$@"
+exec agy --server ${AGY_FLAGS_ARR[@]+"${AGY_FLAGS_ARR[@]}"} "$@"

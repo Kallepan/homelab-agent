@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     init: true
     environment:
-      AGY_FLAGS: ${AGY_FLAGS:---mode auto}
+      AGY_FLAGS: ${AGY_FLAGS:-}
       TZ: ${TZ:-UTC}
       GIT_USER_NAME: ${GIT_USER_NAME:-}
       GIT_USER_EMAIL: ${GIT_USER_EMAIL:-}
